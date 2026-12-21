@@ -16,6 +16,7 @@
     "send:test-mail": "node ./scripts/send_test_mail.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@sendgrid/mail": "^8.1.0",
     "@sentry/node": "^7.118.0",
     "@sparticuz/chromium": "^119.0.2",
