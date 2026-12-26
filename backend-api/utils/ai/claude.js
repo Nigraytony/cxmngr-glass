@@ -78,7 +78,10 @@ function open({ apiKey, model, system, messages, tools, signal, onToolStart, eff
       const stop = message.stop_reason === 'refusal' ? 'refusal'
         : message.stop_reason === 'max_tokens' ? 'length'
           : calls.length ? 'tools' : 'done'
-      return { text: last.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(), calls, stop }
+      const u = message.usage || {}
+      const cached = u.cache_read_input_tokens || 0
+      const usage = { input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached, cached, output: u.output_tokens || 0 }
+      return { text: last.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(), calls, stop, usage }
     },
     addResults(results) {
       convo = [...convo, { role: 'assistant', content: last }, {

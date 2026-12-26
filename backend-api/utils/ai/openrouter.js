@@ -42,7 +42,9 @@ function open({ apiKey, model, system, messages, tools, signal }) {
       const stop = choice.finish_reason === 'content_filter' ? 'refusal'
         : choice.finish_reason === 'length' ? 'length'
           : calls.length ? 'tools' : 'done'
-      return { text: String(last.content || '').trim(), calls, stop }
+      const u = data.usage || {}
+      const usage = { input: u.prompt_tokens || 0, cached: (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0, output: u.completion_tokens || 0 }
+      return { text: String(last.content || '').trim(), calls, stop, usage }
     },
     // The message goes back whole: reasoning_details must not be changed.
     addResults(results) {

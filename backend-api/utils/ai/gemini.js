@@ -37,7 +37,9 @@ function open({ apiKey, model, system, messages, tools, signal }) {
           }],
         } : {}),
       }, { signal })
-      if (data.promptFeedback && data.promptFeedback.blockReason) return { text: '', calls: [], stop: 'refusal' }
+      const u = data.usageMetadata || {}
+      const usage = { input: u.promptTokenCount || 0, cached: u.cachedContentTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) }
+      if (data.promptFeedback && data.promptFeedback.blockReason) return { text: '', calls: [], stop: 'refusal', usage }
       const candidate = (data.candidates && data.candidates[0]) || {}
       const finish = candidate.finishReason || ''
       last = (candidate.content && candidate.content.parts) || []
@@ -52,7 +54,7 @@ function open({ apiKey, model, system, messages, tools, signal }) {
         throw new ProviderError('Gemini returned a tool call that could not be read. Try again, or pick a stronger model.', 502, 'BAD_TOOL_CALL')
       }
       const stop = REFUSALS.has(finish) ? 'refusal' : finish === 'MAX_TOKENS' ? 'length' : calls.length ? 'tools' : 'done'
-      return { text, calls, stop }
+      return { text, calls, stop, usage }
     },
     // Parts go back exactly as they came: Gemini checks the thought signatures.
     addResults(results) {

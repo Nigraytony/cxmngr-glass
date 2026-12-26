@@ -176,11 +176,16 @@ function finishReply({ text, ledger, stopped, error }) {
 // The loop — the same for every provider (see utils/ai)
 // ---------------------------------------------------------------------------
 
+function newUsage() {
+  return { calls: 0, input: 0, cached: 0, output: 0 }
+}
+
 /**
- * `ledger` and `plan` carry over what an earlier attempt at the same job did.
+ * `ledger`, `plan` and `usage` carry over from an earlier attempt at the same
+ * job; `ledger` and `usage` are updated in place.
  * Never throws for provider trouble: `stopped` is 'error' and the reply says why.
  */
-async function runAgent(provider, { apiKey, model, system, messages, projectId, emit, isAborted, signal, ledger = [], plan = [] }) {
+async function runAgent(provider, { apiKey, model, system, messages, projectId, emit, isAborted, signal, ledger = [], plan = [], usage = newUsage() }) {
   let currentPlan = plan
   const send = (ev) => {
     if (ev.type === 'plan') currentPlan = ev.plan
@@ -215,6 +220,8 @@ async function runAgent(provider, { apiKey, model, system, messages, projectId, 
       if (!/[.!?)]$/.test(error)) error += '.'
       break
     }
+    usage.calls += 1
+    for (const k of ['input', 'cached', 'output']) usage[k] += (reply.usage && reply.usage[k]) || 0
     if (reply.text) text = reply.text
 
     if (reply.stop === 'refusal') {
@@ -245,11 +252,12 @@ async function runAgent(provider, { apiKey, model, system, messages, projectId, 
     chat.addResults(results.map((r) => ({ call: r.call, json: r.modelJson, ok: Boolean(r.result && r.result.success) })))
   }
 
-  return { ...finishReply({ text, ledger, stopped, error }), toolResults: ledger, plan: currentPlan, stopped }
+  return { ...finishReply({ text, ledger, stopped, error }), toolResults: ledger, plan: currentPlan, usage, stopped }
 }
 
 module.exports = {
   runAgent,
+  newUsage,
   runToolCalls,
   serialKey,
   deriveMood,

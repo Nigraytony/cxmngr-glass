@@ -1,6 +1,6 @@
 const assert = require('assert')
 const { runAgent } = require('../utils/agentRunner')
-const { PROVIDERS, resolveModel, hasUsableKey, projectConnection, completeText, parseProvider } = require('../utils/ai')
+const { PROVIDERS, resolveModel, hasUsableKey, projectConnection, completeText, parseProvider, openConversation } = require('../utils/ai')
 
 // No database and no network: fetch is replaced, and the tool the "model"
 // calls does not exist, so it fails without touching anything.
@@ -141,6 +141,26 @@ describe('AI providers', function () {
     assert.strictEqual(replayed[0].signature, 'sig')
     assert.deepStrictEqual(replayed[1].input, { a: 1 })
     assert.strictEqual(sent[1].body.messages[2].content[0].is_error, true)
+  })
+
+  it('counts tokens the same way for every provider', async function () {
+    const messages = [{ role: 'user', content: 'x' }]
+    const cases = [
+      ['openai', json({ status: 'completed', output: [], usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 40 }, output_tokens: 7 } })],
+      ['gemini', json({ candidates: [], usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 40, candidatesTokenCount: 5, thoughtsTokenCount: 2 } })],
+      ['openrouter', json({ choices: [], usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 40 }, completion_tokens: 7 } })],
+      ['claude', events([
+        { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, cache_creation_input_tokens: 50, cache_read_input_tokens: 40, output_tokens: 1 } } },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 7 } },
+        { type: 'message_stop' },
+      ])],
+    ]
+    for (const [provider, response] of cases) {
+      mock([response])
+      // eslint-disable-next-line no-await-in-loop
+      const reply = await openConversation(provider, { apiKey: 'k', model: 'claude-haiku-4-5', system: ['s'], messages }).next()
+      assert.deepStrictEqual(reply.usage, { input: 100, cached: 40, output: 7 }, provider)
+    }
   })
 
   describe('errors', function () {

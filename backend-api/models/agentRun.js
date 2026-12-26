@@ -31,6 +31,13 @@ const agentRunSchema = new mongoose.Schema({
   plan: planType,
   steps: toolResultsType,
   message: { type: String, default: '' },
+  // Model calls and tokens used; input includes cached.
+  usage: {
+    calls: { type: Number, default: 0 },
+    input: { type: Number, default: 0 },
+    cached: { type: Number, default: 0 },
+    output: { type: Number, default: 0 },
+  },
 
   // The reply itself is kept in AssistantChatMessage.
   createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 7 },
