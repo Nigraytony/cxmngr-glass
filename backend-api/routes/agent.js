@@ -23,7 +23,7 @@ const { requireActiveProject } = require('../middleware/subscription')
 const { rateLimit } = require('../middleware/rateLimit')
 const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
-const { decryptString } = require('../utils/encryption')
+const { projectConnection } = require('../utils/ai')
 const Project = require('../models/project')
 const AssistantChatMessage = require('../models/assistantChatMessage')
 const { getToolLabel } = require('../utils/agentTools')
@@ -32,8 +32,6 @@ const { runAgent } = require('../utils/agentRunner')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('../utils/agentPrompt')
 
 const MAX_HISTORY_MESSAGES = 30 // prior messages replayed as context
-// Per-call ceiling on a raw provider fetch (kept for the helper tests).
-const PROVIDER_CALL_TIMEOUT_MS = Number(process.env.AGENT_PROVIDER_TIMEOUT_MS) || 120_000
 // SSE keepalive — emitted while a provider call is in flight so the streamed
 // connection keeps sending bytes and never goes idle long enough for Azure's
 // ~230s HTTP ceiling to cut it.
@@ -136,63 +134,6 @@ function isProjectMember(project, user) {
     })
   } catch (_) {
     return false
-  }
-}
-
-function normalizeProvider(v) {
-  const p = asString(v).trim().toLowerCase()
-  if (p === 'google' || p === 'gemini') return 'gemini'
-  if (p === 'anthropic' || p === 'claude') return 'claude'
-  return 'openai'
-}
-
-const DEFAULT_MODELS = {
-  claude: 'claude-opus-5-5',
-  gemini: 'gemini-3.7-flash',
-  openai: 'gpt-4o',
-}
-
-// Claude models from before adaptive thinking (3.x, and 4.0–4.5 Sonnet/Opus —
-// claude-sonnet-4-5 was the settings page's old default) move to the current
-// default. Retired Gemini 1.x IDs likewise.
-const LEGACY_CLAUDE_RE = /^claude-(?:3|2|instant|(?:sonnet|opus)-4(?:-[0-5])?(?:-\d{8})?$)/i
-const LEGACY_GEMINI_RE = /^gemini-1\./i
-
-function resolveModel(provider, projectAi) {
-  const chosen = asString(projectAi && projectAi.model).trim()
-  if (provider === 'claude') {
-    const raw = chosen || asString(process.env.ANTHROPIC_MODEL).trim() || DEFAULT_MODELS.claude
-    return LEGACY_CLAUDE_RE.test(raw) ? DEFAULT_MODELS.claude : raw
-  }
-  if (provider === 'gemini') {
-    const raw = chosen || asString(process.env.GEMINI_MODEL).trim() || DEFAULT_MODELS.gemini
-    return LEGACY_GEMINI_RE.test(raw) ? DEFAULT_MODELS.gemini : raw
-  }
-  return chosen || asString(process.env.OPENAI_MODEL).trim() || DEFAULT_MODELS.openai
-}
-
-function serverKeyFor(provider) {
-  if (provider === 'gemini') return asString(process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim()
-  if (provider === 'claude') return asString(process.env.ANTHROPIC_API_KEY || '').trim()
-  return asString(process.env.OPENAI_API_KEY || '').trim()
-}
-
-// fetch() wrapper that aborts a call exceeding the per-call budget and turns
-// the abort into a clean 504.
-async function fetchWithTimeout(url, options, timeoutMs = PROVIDER_CALL_TIMEOUT_MS) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    return await fetch(url, { ...options, signal: controller.signal })
-  } catch (e) {
-    if (e && (e.name === 'AbortError' || e.code === 'ABORT_ERR')) {
-      const err = new Error('The AI provider took too long to respond and the request timed out. Try again, or break the request into smaller steps.')
-      err.status = 504
-      throw err
-    }
-    throw e
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -309,7 +250,7 @@ router.post(
       if (!userMessage && !files.length) return res.status(400).json({ error: 'message is required' })
 
       const project = await Project.findById(projectId)
-        .select('name team users ai.enabled ai.provider ai.model ai.hasKey +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+        .select('name team users ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
         .lean()
       if (!project) return res.status(404).json({ error: 'Project not found' })
       if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
@@ -317,17 +258,13 @@ router.post(
       const ai = project.ai || {}
       if (!ai.enabled) return res.status(403).json({ error: 'AI is disabled for this project' })
 
-      let apiKey = ''
-      if (ai.hasKey) {
-        try { apiKey = decryptString(ai.apiKey || {}) } catch (e) {
-          return res.status(500).json({ error: 'AI key decryption failed' })
-        }
+      let connection
+      try {
+        connection = projectConnection(ai)
+      } catch (e) {
+        return res.status(e.status || 500).json({ error: e.message, code: e.code })
       }
-      const provider = normalizeProvider(ai.provider)
-      if (!apiKey) apiKey = serverKeyFor(provider)
-      if (!apiKey) return res.status(501).json({ error: 'AI is not configured (no project key or server key)' })
-
-      const model = resolveModel(provider, ai)
+      const { provider, model, apiKey } = connection
 
       const totalBytes = files.reduce((sum, f) => sum + (f && f.buffer ? f.buffer.length : 0), 0)
       if (files.length && provider === 'gemini' && totalBytes > 20 * 1024 * 1024) {
@@ -341,7 +278,7 @@ router.post(
       historyDocs.reverse()
 
       // Attachments become Claude-shaped content blocks (the canonical
-      // intermediate format); each provider loop translates them.
+      // intermediate format); each provider adapter translates them.
       const messageText = userMessage || 'Please analyse the attached file(s).'
       let newUserContent = messageText
       if (files.length) {
@@ -453,6 +390,6 @@ router.post(
 )
 
 // Exposed for unit tests.
-router._internals = { fetchWithTimeout, sseSend, sseComment, resolveModel, groundAssistantContent }
+router._internals = { sseSend, sseComment, groundAssistantContent }
 
 module.exports = router

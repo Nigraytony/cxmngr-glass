@@ -7,6 +7,7 @@ const { requireActiveProject } = require('../middleware/subscription');
 const { auth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/rbac');
 const { requireNotDisabled } = require('../middleware/killSwitch');
+const { rateLimit } = require('../middleware/rateLimit');
 const { signOfflineGrant, OFFLINE_GRANT_TTL_DAYS } = require('../utils/jwt');
 let stripe = null;
 if (process.env.STRIPE_SECRET_KEY) {
@@ -19,7 +20,8 @@ if (process.env.STRIPE_SECRET_KEY) {
   console.warn('[startup] STRIPE_SECRET_KEY not set; project billing endpoints disabled.');
 }
 const { getPlan, requireFeature } = require('../middleware/planGuard');
-const { encryptString, decryptString } = require('../utils/encryption');
+const { encryptString } = require('../utils/encryption');
+const { PROVIDERS, ProviderError, parseProvider, normalizeProvider, resolveModel, hasUsableKey, projectConnection, completeText } = require('../utils/ai');
 const { cascadeProject } = require('../utils/cascadeDelete');
 const { isObjectId, requireObjectIdParam } = require('../middleware/validate')
 const sanitizeHtml = require('sanitize-html')
@@ -140,19 +142,6 @@ async function requireProjectMember(req, res, next) {
   } catch (e) {
     return res.status(500).send({ error: 'Failed to authorize project access' })
   }
-}
-
-function normalizeAiProvider(v) {
-  const p = String(v || '').trim().toLowerCase()
-  if (p === 'google' || p === 'gemini') return 'gemini'
-  if (p === 'anthropic' || p === 'claude') return 'claude'
-  return 'openai'
-}
-
-function defaultAiModel(provider) {
-  if (provider === 'gemini') return 'gemini-1.5-flash'
-  if (provider === 'claude') return 'claude-sonnet-4-5'
-  return 'gpt-4o-mini'
 }
 
 function ensureTeamCapacity(project) {
@@ -646,19 +635,32 @@ router.put('/:id', auth, requireObjectIdParam('id'), requirePermission('projects
 });
 
 // Project AI configuration (Premium only)
+const AI_SECRET_FIELDS = '+ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag'
+
+function aiSettingsForClient(ai) {
+  const provider = normalizeProvider(ai && ai.provider)
+  return {
+    enabled: !!(ai && ai.enabled),
+    provider,
+    model: resolveModel(provider, ai && ai.model),
+    hasKey: hasUsableKey(ai),
+    lastVerifiedAt: (ai && ai.lastVerifiedAt) || null,
+    updatedAt: (ai && ai.updatedAt) || null,
+    providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, defaultModel: p.defaultModel })),
+  }
+}
+
+function sendAiError(res, e, fallback) {
+  if (e instanceof ProviderError) return res.status(e.code === 'AI_ENCRYPTION_KEY_MISSING' ? 500 : 400).send({ error: e.message, code: e.code })
+  console.error('[projects] ai settings error', e && (e.stack || e.message || e))
+  return res.status(500).send({ error: fallback })
+}
+
 router.get('/:id/ai', auth, requireObjectIdParam('id'), requirePermission('projects.update', { projectParam: 'id' }), requireFeature('ai'), async (req, res) => {
   try {
     const project = await Project.findById(req.params.id).select('ai').lean()
     if (!project) return res.status(404).send({ error: 'Project not found' })
-    const ai = (project && project.ai) ? project.ai : {}
-    return res.status(200).send({
-      enabled: !!ai.enabled,
-      provider: normalizeAiProvider(ai.provider || 'openai'),
-      model: ai.model || defaultAiModel(normalizeAiProvider(ai.provider || 'openai')),
-      hasKey: !!ai.hasKey,
-      lastVerifiedAt: ai.lastVerifiedAt || null,
-      updatedAt: ai.updatedAt || null,
-    })
+    return res.status(200).send(aiSettingsForClient(project.ai))
   } catch (e) {
     return res.status(500).send({ error: 'Failed to load AI settings' })
   }
@@ -666,158 +668,91 @@ router.get('/:id/ai', auth, requireObjectIdParam('id'), requirePermission('proje
 
 router.put('/:id/ai', auth, requireObjectIdParam('id'), requirePermission('projects.update', { projectParam: 'id' }), requireActiveProject, requireFeature('ai'), async (req, res) => {
   try {
+    const body = req.body || {}
     const project = await Project.findById(req.params.id)
     if (!project) return res.status(404).send({ error: 'Project not found' })
-
-    const enabled = req.body && typeof req.body.enabled === 'boolean' ? req.body.enabled : !!(project.ai && project.ai.enabled)
-    const provider = normalizeAiProvider(req.body && req.body.provider ? req.body.provider : ((project.ai && project.ai.provider) || 'openai'))
-    const model = req.body && req.body.model ? String(req.body.model).trim() : (project.ai && project.ai.model) || defaultAiModel(provider)
-
     if (!project.ai) project.ai = {}
-    project.ai.enabled = !!enabled
-    project.ai.provider = provider
-    project.ai.model = model || defaultAiModel(provider)
+    const ai = project.ai
 
-    // apiKey is optional; if provided as empty string => clear
-    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'apiKey')) {
-      const keyRaw = String((req.body && req.body.apiKey) || '')
-      if (!keyRaw.trim()) {
-        project.ai.apiKey = { enc: '', iv: '', tag: '' }
-        project.ai.hasKey = false
-        project.ai.lastVerifiedAt = null
-      } else {
-        let enc
+    const oldProvider = normalizeProvider(ai.provider)
+    const provider = body.provider ? parseProvider(body.provider) : oldProvider
+    if (!provider) return res.status(400).send({ error: 'Unknown AI provider' })
+    // A model from another provider means nothing to this one.
+    const chosen = typeof body.model === 'string' ? body.model.trim() : (provider === oldProvider ? ai.model : '')
+    if (String(chosen || '').length > 200) return res.status(400).send({ error: 'Model name is too long' })
+    const model = resolveModel(provider, chosen)
+
+    // Keys saved before keyProvider existed belong to the provider in use then.
+    if (ai.hasKey && !ai.keyProvider) ai.keyProvider = oldProvider
+    if (provider !== oldProvider || model !== ai.model) ai.lastVerifiedAt = null
+    if (typeof body.enabled === 'boolean') ai.enabled = body.enabled
+    ai.provider = provider
+    ai.model = model
+
+    // apiKey is optional; an empty string clears it.
+    if (Object.prototype.hasOwnProperty.call(body, 'apiKey')) {
+      const key = String(body.apiKey || '').trim()
+      if (key) {
         try {
-          enc = encryptString(keyRaw.trim())
+          ai.apiKey = encryptString(key)
         } catch (err) {
-          const msg = err && err.message ? String(err.message) : 'AI_ENCRYPTION_KEY is not configured'
-          return res.status(500).send({
-            error: msg,
-            code: 'AI_ENCRYPTION_KEY_MISSING',
-          })
+          return res.status(500).send({ error: (err && err.message) || 'AI_ENCRYPTION_KEY is not configured', code: 'AI_ENCRYPTION_KEY_MISSING' })
         }
-        project.ai.apiKey = enc
-        project.ai.hasKey = true
+      } else {
+        ai.apiKey = { enc: '', iv: '', tag: '' }
       }
+      ai.hasKey = Boolean(key)
+      ai.keyProvider = key ? provider : ''
+      ai.lastVerifiedAt = null
     }
 
-    project.ai.updatedAt = new Date()
+    ai.updatedAt = new Date()
     await project.save()
-
-    return res.status(200).send({
-      enabled: !!project.ai.enabled,
-      provider: normalizeAiProvider(project.ai.provider || 'openai'),
-      model: project.ai.model || defaultAiModel(normalizeAiProvider(project.ai.provider || 'openai')),
-      hasKey: !!project.ai.hasKey,
-      lastVerifiedAt: project.ai.lastVerifiedAt || null,
-      updatedAt: project.ai.updatedAt || null,
-    })
+    return res.status(200).send(aiSettingsForClient(ai))
   } catch (e) {
-    const msg = e && e.message ? e.message : 'Failed to save AI settings'
-    return res.status(400).send({ error: msg })
+    return res.status(400).send({ error: (e && e.message) || 'Failed to save AI settings' })
+  }
+})
+
+// Models the project can pick from, live from the provider. The settings page
+// can send a key that isn't saved yet; otherwise the saved one is used.
+router.post('/:id/ai/models', auth, requireObjectIdParam('id'), requirePermission('projects.update', { projectParam: 'id' }), requireActiveProject, requireFeature('ai'), rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'ai-models' }), async (req, res) => {
+  try {
+    const provider = parseProvider(req.body && req.body.provider)
+    if (!provider) return res.status(400).send({ error: 'Unknown AI provider' })
+    let apiKey = String((req.body && req.body.apiKey) || '').trim()
+    // OpenRouter's list is public.
+    if (!apiKey && provider !== 'openrouter') {
+      const project = await Project.findById(req.params.id).select(`ai.provider ai.model ai.hasKey ai.keyProvider ${AI_SECRET_FIELDS}`).lean()
+      if (!project) return res.status(404).send({ error: 'Project not found' })
+      const saved = project.ai || {}
+      const keyProvider = saved.keyProvider || normalizeProvider(saved.provider)
+      apiKey = projectConnection({ ...saved, provider, keyProvider }).apiKey
+    }
+    return res.status(200).send({ models: await PROVIDERS[provider].listModels(apiKey) })
+  } catch (e) {
+    return sendAiError(res, e, 'Failed to load the model list')
   }
 })
 
 router.post('/:id/ai/test', auth, requireObjectIdParam('id'), requirePermission('projects.update', { projectParam: 'id' }), requireActiveProject, requireFeature('ai'), async (req, res) => {
   try {
     const project = await Project.findById(req.params.id)
-      .select('ai.enabled ai.provider ai.model ai.hasKey ai.lastVerifiedAt ai.updatedAt +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+      .select(`ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider ai.lastVerifiedAt ai.updatedAt ${AI_SECRET_FIELDS}`)
     if (!project) return res.status(404).send({ error: 'Project not found' })
+    if (!(project.ai && project.ai.enabled)) return res.status(403).send({ error: 'AI is disabled for this project' })
 
-    const enabled = !!(project.ai && project.ai.enabled)
-    if (!enabled) return res.status(403).send({ error: 'AI is disabled for this project' })
+    await completeText({
+      ...projectConnection(project.ai),
+      system: ['You are a health check.'],
+      messages: [{ role: 'user', content: 'Reply with: OK' }],
+    })
 
-    const provider = normalizeAiProvider(project.ai && project.ai.provider)
-
-    // Prefer project key; fallback to server key if present
-    let apiKey = ''
-    if (project.ai && project.ai.hasKey) {
-      try {
-        apiKey = decryptString(project.ai.apiKey || {})
-      } catch (err) {
-        const msg = err && err.message ? String(err.message) : 'AI_ENCRYPTION_KEY is not configured'
-        return res.status(500).send({ error: msg, code: 'AI_ENCRYPTION_KEY_MISSING' })
-      }
-    } else {
-      apiKey =
-        provider === 'gemini'
-          ? String(process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim()
-          : provider === 'claude'
-            ? String(process.env.ANTHROPIC_API_KEY || '').trim()
-            : String(process.env.OPENAI_API_KEY || '').trim()
-    }
-    if (!apiKey) return res.status(400).send({ error: 'No API key configured for this project' })
-
-    const model = (project.ai && project.ai.model)
-      ? String(project.ai.model).trim()
-      : (provider === 'gemini' ? (process.env.GEMINI_MODEL || defaultAiModel(provider)) : (process.env.OPENAI_MODEL || defaultAiModel(provider)))
-
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Reply with: OK' }] }],
-          generationConfig: { temperature: 0, maxOutputTokens: 10 },
-        }),
-      })
-      const data = await r.json().catch(() => null)
-      if (!r.ok) {
-        const errMsg = (data && data.error && data.error.message) ? data.error.message : `Gemini error (${r.status})`
-        return res.status(400).send({ error: errMsg })
-      }
-    } else if (provider === 'claude') {
-      const r = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 10,
-          messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply with: OK' }] }],
-          temperature: 0,
-        }),
-      })
-      const data = await r.json().catch(() => null)
-      if (!r.ok) {
-        const errMsg = (data && data.error && data.error.message) ? data.error.message : `Anthropic error (${r.status})`
-        return res.status(400).send({ error: errMsg })
-      }
-    } else {
-      const r = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: 'You are a health check.' },
-            { role: 'user', content: 'Reply with: OK' },
-          ],
-          temperature: 0,
-          max_tokens: 10,
-        }),
-      })
-      const data = await r.json().catch(() => null)
-      if (!r.ok) {
-        const errMsg = (data && data.error && data.error.message) ? data.error.message : `OpenAI error (${r.status})`
-        return res.status(400).send({ error: errMsg })
-      }
-    }
-
-    project.ai.lastVerifiedAt = new Date()
-    project.ai.updatedAt = new Date()
-    await project.save()
-    return res.status(200).send({ ok: true, lastVerifiedAt: project.ai.lastVerifiedAt })
+    const lastVerifiedAt = new Date()
+    await Project.updateOne({ _id: project._id }, { $set: { 'ai.lastVerifiedAt': lastVerifiedAt } })
+    return res.status(200).send({ ok: true, lastVerifiedAt })
   } catch (e) {
-    const msg = e && e.message ? e.message : 'AI test failed'
-    if (/AI_ENCRYPTION_KEY/i.test(String(msg))) {
-      return res.status(500).send({ error: String(msg), code: 'AI_ENCRYPTION_KEY_MISSING' })
-    }
-    return res.status(400).send({ error: msg })
+    return sendAiError(res, e, 'AI test failed')
   }
 })
 

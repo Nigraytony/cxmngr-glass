@@ -199,8 +199,11 @@ const projectSchema = new mongoose.Schema({
   ai: {
     enabled: { type: Boolean, default: false },
     provider: { type: String, default: 'openai' },
-    model: { type: String, default: 'gpt-4o-mini' },
+    // Empty means the provider's default (utils/ai).
+    model: { type: String, default: '' },
     hasKey: { type: Boolean, default: false },
+    // Provider the saved key is for, so it is never sent to another vendor.
+    keyProvider: { type: String, default: '' },
     apiKey: {
       enc: { type: String, select: false, default: '' },
       iv: { type: String, select: false, default: '' },

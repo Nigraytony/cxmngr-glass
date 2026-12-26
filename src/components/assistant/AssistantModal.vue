@@ -267,11 +267,9 @@ const aiStatus = ref<any | null>(null)
 const aiLabel = computed(() => {
   const ai = aiStatus.value?.ai || null
   if (!ai) return '—'
-  const provider = String(ai.provider || '').toLowerCase()
-  const providerName = provider === 'gemini' ? 'Gemini' : provider === 'claude' ? 'Claude' : 'OpenAI'
   const model = String(ai.model || '').trim()
-  const source = ai.keySource === 'project' ? 'Project key' : ai.keySource === 'server' ? 'Server key' : 'No key'
-  return `${providerName}${model ? ` • ${model}` : ''} • ${source}`
+  const source = ai.hasProjectKey ? 'Project key' : 'No key'
+  return `${ai.providerLabel}${model ? ` • ${model}` : ''} • ${source}`
 })
 
 async function fetchAiStatus() {
