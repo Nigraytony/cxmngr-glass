@@ -13,7 +13,21 @@ let checkedOutProjectId: string | null = null
 let online: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true
 
 export function setCheckedOutProject(id: string | null): void { checkedOutProjectId = id }
-export function setOnline(value: boolean): void { online = value }
+export function setOnline(value: boolean): void {
+  if (online === value || (value && simulatedOffline)) return
+  online = value
+  onlineListener?.(value)
+}
+// "Simulate offline": requests that still get through must not end it.
+let simulatedOffline = false
+export function simulateOffline(value: boolean): void {
+  simulatedOffline = value
+  setOnline(!value)
+}
+export function isSimulatedOffline(): boolean { return simulatedOffline }
+// The offline store shows what the gate decided, e.g. after a failed request.
+let onlineListener: ((value: boolean) => void) | null = null
+export function onOnlineChange(listener: (value: boolean) => void): void { onlineListener = listener }
 export function getCheckedOutProjectId(): string | null { return checkedOutProjectId }
 export function isOnline(): boolean { return online }
 

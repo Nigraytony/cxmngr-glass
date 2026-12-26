@@ -15,7 +15,7 @@ of hitting `http.*` directly:
 Repositories return raw server payloads; stores keep normalization, in-memory
 state, and logging. This is the single place a local/offline path will plug in.
 
-## Offline core (built, NOT yet wired)
+## Offline core
 
 - `db.ts` — Dexie schema: entity tables (`activities`, `issues`, `equipment`,
   `actions`, `projects`), `photos` (blobs), the `outbox`, and `meta` (checkout row).
@@ -23,10 +23,40 @@ state, and logging. This is the single place a local/offline path will plug in.
   have a valid id before the server sees them (design decision D2).
 - `outbox.ts` — ordered queue of pending offline mutations (`enqueue`/`all`/`forProject`/`count`/`remove`/`clear`).
 - `checkout.ts` — `checkoutProject()` hydrates a project's entities into IndexedDB;
-  `checkInProject()` replays the outbox back through the repositories with the
-  Phase-1 conflict policy (last-write-wins + surfaced report); `discardCheckout()`.
+  `checkInProject()` replays the outbox back through the repositories (see
+  "Check-in" below); `discardCheckout()`.
+- `merge.ts` — the field-by-field, three-way merge check-in uses.
+- `offlineSession.ts` — reopens the app without a network on a checked-out project.
 - `../stores/offline.ts` — Pinia store: online/offline status, checkout state,
   pending count, and thin wrappers over the engine. **Inert until `init()` is called.**
+
+### Check-in
+
+Teammates can keep editing online while a project is checked out. Each queued
+edit keeps `base`, the record as it was before the edit, so check-in can tell who
+changed what:
+
+- changed on one side only: kept, down to single checklist questions, attributes
+  and components;
+- both changed the same thing: **nothing is overwritten**. The op stays queued
+  with `review`, and `CheckInReview.vue` asks which to keep. An answer holds only
+  for the server value that was shown;
+- edited here, deleted online: leave it deleted, or create it again;
+- deleted here, changed online: keep it, or delete it anyway;
+- refused by the server, or a photo that failed: listed with the reason, to retry
+  or discard.
+
+The checkout ends only when nothing is queued. Ops from before `base` existed are
+compared with the server field by field, and every difference is asked about.
+
+Lists are matched by `key`, `id` or `_id`, or by position when neither side
+removed, reordered or reworded items. Otherwise the whole list is one question.
+
+### Opening the app offline
+
+Checkout stores the user and project next to the grant. If the server can't be
+reached at start-up, the app opens on that project until the grant expires. It
+needs a real sign-in after signing out, or when the server answers and refuses.
 
 ### Routing gate
 
@@ -45,12 +75,12 @@ the gate:
 - **reads** (`list`/`get`) → IndexedDB when `useLocal()`,
 - **writes** (`create`/`update`/`remove`) → IndexedDB + a coalesced `outbox` op
   (`outbox.recordWrite`), using `clientId` for creates,
-- **offline-only gaps**: activity photo upload + report and equipment server-side
-  duplicate throw `OfflineUnsupportedError` (equipment's store then falls back to
-  a local-create copy; photos are deferred to D4).
+- **offline-only gaps**: activity reports and equipment server-side duplicate throw
+  `OfflineUnsupportedError` (equipment's store then falls back to a local-create copy).
+- **photos** queue in `db.photos` (`offlinePhotos.ts`) and upload after the outbox.
 
 Notes per entity: offline-created **issues** have no server `number` until
-check-in; **actions** carry no `__v` (optimistic locking still deferred there).
+check-in; the server doesn't check **action** versions, so check-in compares them itself.
 
 ### Trying it (feature-flagged, OFF by default)
 
@@ -60,11 +90,8 @@ check-in; **actions** carry no `__v` (optimistic locking still deferred there).
 localStorage.setItem('offline.enabled', '1'); location.reload()
 ```
 
-A small panel (bottom-left, `components/OfflinePanel.vue`) then lets you check
-out the selected project, toggle a simulated-offline state, make activity edits
-(which queue), and check in. With the flag off, nothing mounts or initializes —
-production is untouched. Still missing for a real (non-simulated) offline
-session: the backend checkout/check-in endpoints + offline auth (D1).
+Admins can also switch it on per device in project Settings. The sidebar then
+shows check out, check in and review. With the flag off, nothing initializes.
 
 Backend support for **client-supplied `_id`s (D2) is done** — the four create
 routes accept a validated client `_id` with idempotent replay (see
@@ -87,8 +114,8 @@ lock + offline grant), `POST /api/projects/:id/checkin` (release + revoke),
   modal instead.
 
 Remaining hardening (not blockers for the beta): the grant is stored in plaintext
-IndexedDB (design doc calls for encryption); photos offline (D4); offline issues
-show no `number` until check-in.
+IndexedDB (design doc calls for encryption); offline issues show no `number`
+until check-in.
 
 ## Tests
 

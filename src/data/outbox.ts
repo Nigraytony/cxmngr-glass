@@ -5,6 +5,13 @@
 import { db, type OutboxOp } from './db'
 import { toPlain } from './plain'
 
+/** The record before an edit, without the heavy parts the merge never looks at. */
+export function baseOf(record: any): any {
+  if (!record) return undefined
+  const { photos: _p, attachments: _a, logs: _l, ...base } = record
+  return base
+}
+
 export type { OutboxOp }
 
 export const outbox = {
@@ -38,6 +45,8 @@ export const outbox = {
       const target = creates[0] || updates[0]
       if (target) {
         target.payload = toPlain({ ...(target.payload || {}), ...(w.payload || {}) })
+        // A new edit: ask the server again instead of showing the old answer.
+        delete target.error
         await db.outbox.put(target)
         return target.id ?? null
       }
@@ -66,6 +75,10 @@ export const outbox = {
 
   async count(): Promise<number> {
     return db.outbox.count()
+  },
+
+  async save(op: OutboxOp): Promise<void> {
+    await db.outbox.put(toPlain(op))
   },
 
   async remove(id: number): Promise<void> {

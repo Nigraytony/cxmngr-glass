@@ -11,7 +11,7 @@
 import http from '../utils/http'
 import { withVersion, type UpdateOptions } from './optimistic'
 import { db } from './db'
-import { outbox } from './outbox'
+import { outbox, baseOf } from './outbox'
 import { newObjectId } from './clientId'
 import { getCheckedOutProjectId, viaNetwork } from './offlineGate'
 import { toPlain } from './plain'
@@ -37,6 +37,13 @@ export const actionsRepository = {
     )
   },
 
+  async get(id: string): Promise<any> {
+    return viaNetwork(
+      async () => (await http.get(`${API_BASE}/${id}`)).data,
+      async () => (await db.actions.get(id)) || null,
+    )
+  },
+
   async create(payload: Record<string, any>): Promise<any> {
     return viaNetwork(
       async () => (await http.post(API_BASE, payload)).data,
@@ -59,7 +66,7 @@ export const actionsRepository = {
         const merged = { ...(current || {}), ...payload, _id: id, updatedAt: nowIso() }
         await db.actions.put(toPlain(merged))
         const projectId = String((current && current.projectId) || payload.projectId || getCheckedOutProjectId() || '')
-        await outbox.recordWrite({ entity: ENTITY, op: 'update', entityId: id, projectId, payload })
+        await outbox.recordWrite({ entity: ENTITY, op: 'update', entityId: id, projectId, payload, base: baseOf(current) })
         return merged
       },
       payload.projectId,
@@ -73,7 +80,7 @@ export const actionsRepository = {
         const current = await db.actions.get(id)
         await db.actions.delete(id)
         const pid = String((current && current.projectId) || getCheckedOutProjectId() || '')
-        await outbox.recordWrite({ entity: ENTITY, op: 'delete', entityId: id, projectId: pid })
+        await outbox.recordWrite({ entity: ENTITY, op: 'delete', entityId: id, projectId: pid, expectedVersion: current?.__v, base: baseOf(current) })
       },
     )
   },

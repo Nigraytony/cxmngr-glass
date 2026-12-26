@@ -32,6 +32,7 @@ export interface OfflinePhotoRow {
   size: number
   caption: string
   createdAt: number
+  error?: string // why the last upload failed
 }
 
 // One shape that satisfies both consumers: the base64 photos[] array (data,
@@ -111,6 +112,14 @@ export async function pendingPhotosFor(entityType: string, entityId: string): Pr
 
 export async function removePendingPhoto(localId: string): Promise<void> {
   await db.photos.delete(localId)
+}
+
+export async function failedPhotos(): Promise<OfflinePhotoRow[]> {
+  return ((await db.photos.toArray()) as OfflinePhotoRow[]).filter((r) => r.error)
+}
+
+export async function removePhotosFor(entityId: string): Promise<void> {
+  await db.photos.where('entityId').equals(String(entityId)).delete()
 }
 
 export async function pendingPhotoCount(): Promise<number> {
@@ -195,20 +204,33 @@ async function uploadAzurePhoto(r: OfflinePhotoRow, folderCache: Map<string, str
 
 // Replay queued photos to the server. Called on check-in AFTER the outbox has
 // replayed (so a client-generated entityId already exists server-side).
-// Successful uploads are dropped; failures stay queued for the next attempt.
-export async function syncPendingPhotos(): Promise<{ uploaded: number; failed: number }> {
+// Successful uploads are dropped; failures stay queued with their reason.
+//   hold    — records still waiting in the outbox; their photos wait too
+//   exists  — whether a record is still on the server (it may have been deleted)
+export async function syncPendingPhotos(opts: {
+  hold?: Set<string>
+  exists?: (entityType: string, entityId: string) => Promise<boolean>
+} = {}): Promise<{ uploaded: number; failed: number }> {
   const rows = (await db.photos.toArray()) as OfflinePhotoRow[]
   const folderCache = new Map<string, string>()
+  const known = new Map<string, boolean>()
   let uploaded = 0
   let failed = 0
   for (const r of rows) {
+    if (opts.hold?.has(r.entityId)) continue
     try {
+      if (opts.exists) {
+        if (!known.has(r.entityId)) known.set(r.entityId, await opts.exists(r.entityType, r.entityId))
+        if (!known.get(r.entityId)) throw new Error('The record this photo belongs to was deleted.')
+      }
       if (r.system === 'azure') await uploadAzurePhoto(r, folderCache)
       else await uploadBase64Photo(r)
       await db.photos.delete(r.localId)
       uploaded++
-    } catch (e) {
+    } catch (e: any) {
       failed++
+      const error = e?.response?.data?.error || (e?.request ? 'No connection to the server.' : e?.message) || 'Upload failed'
+      await db.photos.update(r.localId, { error: String(error) })
     }
   }
   return { uploaded, failed }

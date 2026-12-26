@@ -4,10 +4,12 @@
 // wrappers over the checkout engine. This store is INERT until init() is
 // called — nothing in app boot wires it yet, so importing it has no effect on
 // the online app.
+import { liveQuery, type Subscription } from 'dexie'
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { outbox } from '../data/outbox'
-import { setCheckedOutProject, setOnline } from '../data/offlineGate'
+import http from '../utils/http'
+import { setCheckedOutProject, setOnline, isOnline as gateIsOnline, onOnlineChange, simulateOffline, isSimulatedOffline } from '../data/offlineGate'
 import { isOfflineEnabled, setOfflineEnabled } from '../data/offlineFeature'
 import { registerOfflineServiceWorker, unregisterOfflineServiceWorker } from '../data/offlineServiceWorker'
 import { getDeviceId } from '../data/deviceId'
@@ -20,9 +22,30 @@ import {
   checkInProject,
   discardCheckout,
   getCheckoutMeta,
+  dropOp,
+  restoreDeleted,
+  confirmDelete,
   type CheckInReport,
   type CheckoutSummary,
 } from '../data/checkout'
+import { db, type EntityType, type OutboxOp } from '../data/db'
+import { failedPhotos, pendingPhotoCount, removePendingPhoto, type OfflinePhotoRow } from '../data/offlinePhotos'
+import type { Choice } from '../data/merge'
+import { saveOfflineSession } from '../data/offlineSession'
+
+/** A queued change that check-in could not finish on its own. */
+export interface StuckChange {
+  op: OutboxOp
+  name: string
+}
+
+const TABLES = { activity: 'activities', issue: 'issues', equipment: 'equipment', action: 'actions' } as const
+
+async function recordName(entity: EntityType, id: string, op?: OutboxOp): Promise<string> {
+  const local = await db[TABLES[entity]].get(id)
+  const r = { ...(op?.base || {}), ...(local || {}), ...(op?.payload || {}) }
+  return [r.tag, r.title || r.name].filter(Boolean).join(' – ') || 'Untitled'
+}
 
 export const useOfflineStore = defineStore('offline', () => {
   // Per-device beta opt-in (the `offline.enabled` flag), reactive so the
@@ -42,6 +65,10 @@ export const useOfflineStore = defineStore('offline', () => {
   const checkedOutAt = ref<number | null>(null)
   const pendingCount = ref(0)
   const syncing = ref(false)
+  // Left over from the last check-in, for the review screen.
+  const stuck = ref<StuckChange[]>([])
+  const stuckPhotos = ref<OfflinePhotoRow[]>([])
+  const reviewCount = computed(() => stuck.value.length + stuckPhotos.value.length)
 
   const isCheckedOut = computed(() => !!checkedOutProjectId.value)
 
@@ -67,27 +94,41 @@ export const useOfflineStore = defineStore('offline', () => {
     } catch (e) { /* ignore */ }
   }, { immediate: true })
 
-  function handleOnline() { isOnline.value = true; setOnline(true) }
-  function handleOffline() { isOnline.value = false; setOnline(false) }
+  function handleOnline() { setOnline(true) }
+  function handleOffline() { setOnline(false) }
+  onOnlineChange((value) => {
+    isOnline.value = value
+    if (value && isCheckedOut.value) ensureOnlineSession().catch(() => { /* sign-in is asked for when needed */ })
+  })
+
+  // The browser only reports whether there is a network, not whether the server
+  // answers, so after a failed request look for the server until it does. Any
+  // answer switches us back online (utils/http.ts).
+  async function lookForServer() {
+    if (isOnline.value || isSimulatedOffline() || !isCheckedOut.value || navigator.onLine === false) return
+    try { await http.get('/api/health', { timeout: 10_000 }) } catch (_) { /* still away */ }
+  }
 
   // Manually force connectivity state (beta UI affordance for testing offline
   // mode without dropping the real network).
   function setSimulatedOffline(off: boolean) {
-    isOnline.value = !off
-    setOnline(!off)
+    simulateOffline(off)
   }
 
   let listening = false
+  let serverTimer: ReturnType<typeof setInterval> | undefined
   function startListening() {
     if (listening || typeof window === 'undefined') return
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
+    serverTimer = setInterval(lookForServer, 20_000)
     listening = true
   }
   function stopListening() {
     if (!listening || typeof window === 'undefined') return
     window.removeEventListener('online', handleOnline)
     window.removeEventListener('offline', handleOffline)
+    clearInterval(serverTimer)
     listening = false
   }
 
@@ -97,17 +138,40 @@ export const useOfflineStore = defineStore('offline', () => {
     const meta = await getCheckoutMeta()
     checkedOutProjectId.value = meta?.projectId ?? null
     checkedOutAt.value = meta?.checkedOutAt ?? null
-    pendingCount.value = await outbox.count()
     setCheckedOutProject(checkedOutProjectId.value)
+    await refreshPending()
   }
 
+  async function refreshPending() {
+    const ops = await outbox.all()
+    pendingCount.value = ops.length + (await pendingPhotoCount())
+    stuck.value = await Promise.all(
+      ops.filter((op) => op.review || op.error).map(async (op) => ({ op, name: await recordName(op.entity, op.entityId, op) })),
+    )
+    stuckPhotos.value = await failedPhotos()
+  }
+
+  let watching: Subscription | undefined
   async function init() {
-    setOnline(isOnline.value)
+    // The gate may already know better than the browser (app opened offline).
+    isOnline.value = gateIsOnline()
     startListening()
     // Precache the app shell so route chunks load offline. init() only runs
     // when the offline beta is enabled, so this stays scoped to opt-in devices.
     registerOfflineServiceWorker().catch(() => {})
     await refresh()
+    // Keep the pending count right as edits and photos are queued.
+    watching ||= liveQuery(async () => [await db.outbox.toArray(), await db.photos.toCollection().primaryKeys()])
+      .subscribe({ next: () => { refreshPending().catch(() => { /* next change retries */ }) } })
+    // Checkouts made before the app could be reopened offline, and profile edits.
+    if (isOnline.value) await rememberSession()
+  }
+
+  // Leave what is needed to reopen this project without a network.
+  async function rememberSession(): Promise<void> {
+    const auth = useAuthStore()
+    if (!checkedOutProjectId.value || !auth.accessToken) return
+    await saveOfflineSession(auth.user, useProjectStore().currentProject)
   }
 
   // Acquire the server-side lock + offline grant, then hydrate local data.
@@ -119,6 +183,7 @@ export const useOfflineStore = defineStore('offline', () => {
       grant: { deviceId, grant: grant.grant, grantExpiresAt: new Date(grant.expiresAt).getTime() },
     })
     await refresh()
+    await rememberSession()
     return summary
   }
 
@@ -159,6 +224,16 @@ export const useOfflineStore = defineStore('offline', () => {
     }
   }
 
+  // Answers from the review screen. Each is saved right away and takes effect
+  // at the next check-in, so closing the app halfway loses nothing.
+  async function chooseFields(op: OutboxOp, choices: Record<string, Choice>) {
+    await outbox.save({ ...op, choices: { ...(op.choices || {}), ...choices } })
+  }
+  async function dropChange(op: OutboxOp) { await dropOp(op) }
+  async function restoreRecord(op: OutboxOp) { await restoreDeleted(op) }
+  async function deleteAnyway(op: OutboxOp) { await confirmDelete(op) }
+  async function dropPhoto(localId: string) { await removePendingPhoto(localId) }
+
   // Abandon offline changes: release the server lock (best-effort) and wipe the
   // local copy + queue.
   async function discard(): Promise<void> {
@@ -178,6 +253,9 @@ export const useOfflineStore = defineStore('offline', () => {
     checkedOutAt,
     pendingCount,
     syncing,
+    stuck,
+    stuckPhotos,
+    reviewCount,
     isCheckedOut,
     init,
     refresh,
@@ -186,6 +264,11 @@ export const useOfflineStore = defineStore('offline', () => {
     setSimulatedOffline,
     checkout,
     checkIn,
+    chooseFields,
+    dropChange,
+    restoreRecord,
+    deleteAnyway,
+    dropPhoto,
     discard,
   }
 })

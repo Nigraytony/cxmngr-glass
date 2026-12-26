@@ -92,6 +92,8 @@ export interface Project {
 
 const API_BASE = '/api/projects'
 
+import { db } from '../data/db'
+import { viaNetwork } from '../data/offlineGate'
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import { useAuthStore } from './auth';
@@ -325,10 +327,20 @@ export const useProjectStore = defineStore('project', () => {
 
   async function fetchProject(id: string) {
     if (!id) throw new Error('Missing project id')
-    if (!auth.accessToken) throw new Error('Not signed in. Please log in.')
     try {
-      const res = await http.get(`${API_BASE}/${id}`)
-      const p = { ...res.data, id: res.data._id }
+      const data = await viaNetwork(
+        async () => {
+          if (!auth.accessToken) throw new Error('Not signed in. Please log in.')
+          return (await http.get(`${API_BASE}/${id}`)).data
+        },
+        async () => {
+          const local = await db.projects.get(String(id))
+          if (!local) throw new Error('This project is not available offline.')
+          return local
+        },
+        id,
+      )
+      const p = { ...data, id: data._id }
       const idx = projects.value.findIndex(pr => pr.id === p.id)
       if (idx !== -1) projects.value.splice(idx, 1, p)
       else projects.value.push(p)

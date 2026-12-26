@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { db } from '../../src/data/db'
 import { outbox } from '../../src/data/outbox'
-import { checkoutProject, checkInProject } from '../../src/data/checkout'
+import { checkoutProject, checkInProject, dropOp, restoreDeleted, confirmDelete } from '../../src/data/checkout'
 
 async function resetDb() {
   if (!db.isOpen()) await db.open()
@@ -14,10 +14,10 @@ function makeRepos(overrides: any = {}) {
   const calls: any[] = []
   const spy = (name: string, ret: any = {}) => (...args: any[]) => { calls.push([name, ...args]); return Promise.resolve(ret) }
   const repos: any = {
-    activities: { list: async () => [], create: spy('activities.create'), update: spy('activities.update', { ok: true }), remove: spy('activities.remove'), listByProject: undefined },
-    issues: { list: async () => [], create: spy('issues.create'), update: spy('issues.update', { ok: true }), remove: spy('issues.remove') },
-    equipment: { listByProject: async () => [], create: spy('equipment.create'), update: spy('equipment.update', { ok: true }), remove: spy('equipment.remove') },
-    actions: { list: async () => [], create: spy('actions.create'), update: spy('actions.update', {}), remove: spy('actions.remove') },
+    activities: { list: async () => [], get: async () => ({ __v: 0 }), create: spy('activities.create'), update: spy('activities.update', { ok: true }), remove: spy('activities.remove'), listByProject: undefined },
+    issues: { list: async () => [], get: async () => ({ __v: 0 }), create: spy('issues.create'), update: spy('issues.update', { ok: true }), remove: spy('issues.remove') },
+    equipment: { listByProject: async () => [], get: async () => ({ __v: 0 }), create: spy('equipment.create'), update: spy('equipment.update', { ok: true }), remove: spy('equipment.remove') },
+    actions: { list: async () => [], get: async () => ({ __v: 0 }), create: spy('actions.create'), update: spy('actions.update', {}), remove: spy('actions.remove') },
     calls,
   }
   // Shallow-merge per-entity overrides.
@@ -38,7 +38,7 @@ describe('checkInProject', () => {
 
     expect(report.applied).toBe(3)
     expect(report.remaining).toBe(0)
-    expect(report.conflicts).toHaveLength(0)
+    expect(report.review).toBe(0)
     expect(await outbox.count()).toBe(0)
 
     expect(repos.calls).toEqual([
@@ -48,32 +48,102 @@ describe('checkInProject', () => {
     ])
   })
 
-  it('applies last-write-wins on a conflict and reports the overwritten state', async () => {
-    await outbox.enqueue({ entity: 'issue', op: 'update', entityId: 'i1', projectId: 'p1', payload: { title: 'mine' }, expectedVersion: 1 })
-
-    let call = 0
+  // A server holding one record, with the same version check as the backend.
+  function server(entity: string, record: any) {
+    const state = { record, sent: [] as any[], created: [] as any[] }
+    const notFound = () => { const e: any = new Error('gone'); e.response = { status: 404, data: {} }; return e }
     const repos = makeRepos({
-      issues: {
-        update: async (_id: string, _payload: any, opts: any) => {
-          call++
-          if (call === 1) {
-            expect(opts.expectedVersion).toBe(1)
-            return { ok: false, conflict: true, current: { _id: 'i1', __v: 5, title: 'theirs' }, currentVersion: 5 }
-          }
-          // forced re-apply against the latest version
-          expect(opts.expectedVersion).toBe(5)
+      [entity]: {
+        get: async () => { if (!state.record) throw notFound(); return state.record },
+        update: async (_id: string, payload: any, opts: any) => {
+          if (!state.record) throw notFound()
+          if (opts.expectedVersion !== state.record.__v) return { ok: false, conflict: true, current: state.record, currentVersion: state.record.__v }
+          state.sent.push(payload)
+          state.record = { ...state.record, ...payload, __v: state.record.__v + 1 }
           return { ok: true }
         },
+        create: async (payload: any) => { state.created.push(payload); state.record = { ...payload, __v: 0 }; return state.record },
+        remove: async () => { state.record = null },
       },
     })
+    return { state, repos }
+  }
+  const edit = (payload: any, base: any, over = {}) => outbox.enqueue({ entity: 'issue', op: 'update', entityId: 'i1', projectId: 'p1', payload, base, expectedVersion: 1, ...over })
 
+  it('combines an edit with a teammate\'s change to another field', async () => {
+    await edit({ title: 'mine', status: 'Open' }, { title: 'old', status: 'Open' })
+    const { state, repos } = server('issues', { _id: 'i1', __v: 5, title: 'old', status: 'Closed' })
     const report = await checkInProject({ repos })
+    expect(report).toMatchObject({ applied: 1, merged: 1, review: 0, remaining: 0 })
+    expect(state.sent).toEqual([{ title: 'mine' }])
+    expect(state.record).toMatchObject({ title: 'mine', status: 'Closed' })
+  })
 
-    expect(report.applied).toBe(1)
-    expect(report.conflicts).toHaveLength(1)
-    expect(report.conflicts[0]).toMatchObject({ entity: 'issue', entityId: 'i1', resolved: true })
-    expect(report.conflicts[0].overwritten).toMatchObject({ title: 'theirs', __v: 5 })
-    expect(await outbox.count()).toBe(0)
+  it('overwrites nothing on a clash until the user has chosen', async () => {
+    await edit({ title: 'mine' }, { title: 'old' })
+    const { state, repos } = server('issues', { _id: 'i1', __v: 5, title: 'theirs' })
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 0, review: 1, remaining: 1 })
+    expect(state.sent).toEqual([])
+
+    const [op] = await outbox.all()
+    if (op.review?.kind !== 'fields') throw new Error('expected a field review')
+    const [c] = op.review.conflicts
+    await outbox.save({ ...op, choices: { [c.path]: { pick: 'mine', seen: c.seen } } })
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 1, review: 0, remaining: 0 })
+    expect(state.record.title).toBe('mine')
+  })
+
+  it('keeps the edit when the record was deleted, and can create it again', async () => {
+    await edit({ title: 'mine' }, { title: 'old', description: 'd', number: 7, __v: 1 })
+    const { state, repos } = server('issues', null)
+    expect(await checkInProject({ repos })).toMatchObject({ review: 1, remaining: 1 })
+    const [op] = await outbox.all()
+    expect(op.review).toEqual({ kind: 'deleted' })
+    await restoreDeleted(op)
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 1, remaining: 0 })
+    expect(state.created).toEqual([{ title: 'mine', description: 'd', _id: 'i1', projectId: 'p1' }])
+  })
+
+  it('can leave a deleted record deleted, dropping its photos', async () => {
+    await edit({ title: 'mine' }, { title: 'old' })
+    await db.photos.put({ localId: 'l1', system: 'azure', entityType: 'Issue', entityId: 'i1' })
+    const { repos } = server('issues', null)
+    expect(await checkInProject({ repos })).toMatchObject({ review: 1, remaining: 2, photosUploaded: 0, photosFailed: 0 })
+    await dropOp((await outbox.all())[0])
+    expect(await checkInProject({ repos })).toMatchObject({ remaining: 0 })
+  })
+
+  it('asks before deleting something a teammate has changed', async () => {
+    const del = { op: 'delete' as const, payload: undefined }
+    await edit(undefined, { title: 'old' }, del)
+    const { state, repos } = server('issues', { _id: 'i1', __v: 2, title: 'theirs', updatedAt: 't1' })
+    expect(await checkInProject({ repos })).toMatchObject({ review: 1 })
+    expect(state.record).toBeTruthy()
+    await confirmDelete((await outbox.all())[0])
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 1, remaining: 0 })
+    expect(state.record).toBeNull()
+    // Already gone: nothing left to do.
+    await edit(undefined, { title: 'old' }, del)
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 1, remaining: 0 })
+  })
+
+  it('does not lose edits made after a create whose answer never arrived', async () => {
+    await outbox.recordWrite({ entity: 'issue', op: 'create', entityId: 'i1', projectId: 'p1', payload: { _id: 'i1', title: 'first' } })
+    const { state, repos } = server('issues', null)
+    const create = repos.issues.create
+    repos.issues.create = async (p: any) => { await create(p); throw new Error('Network Error') }
+    expect((await checkInProject({ repos })).aborted).toBe(true)
+    await outbox.recordWrite({ entity: 'issue', op: 'update', entityId: 'i1', projectId: 'p1', payload: { title: 'second' } })
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 1, remaining: 0 })
+    expect(state.created).toHaveLength(1)
+    expect(state.record.title).toBe('second')
+  })
+
+  it('compares actions too, which have no version check on the server', async () => {
+    await edit({ title: 'mine' }, { title: 'old' }, { entity: 'action' })
+    const { state, repos } = server('actions', { _id: 'i1', __v: 0, title: 'theirs' })
+    expect(await checkInProject({ repos })).toMatchObject({ review: 1 })
+    expect(state.sent).toEqual([])
   })
 
   it('aborts on a connectivity error, leaving the failing op queued', async () => {
@@ -109,6 +179,7 @@ describe('checkInProject', () => {
     expect(report.applied).toBe(1) // the activity delete still applied
     expect(report.failed).toEqual([{ entity: 'issue', op: 'create', entityId: 'bad', error: 'invalid' }])
     expect(report.remaining).toBe(1) // failed issue op stays queued
+    expect((await outbox.all())[0].error).toBe('invalid')
   })
 })
 
@@ -131,5 +202,12 @@ describe('checkoutProject', () => {
     expect(await db.equipment.count()).toBe(1)
     expect(await db.actions.count()).toBe(1)
     expect((await db.meta.get('checkout'))?.projectId).toBe('p1')
+  })
+
+  it('copies every issue of a large project', async () => {
+    const all = Array.from({ length: 450 }, (_, i) => ({ _id: `i${i}`, projectId: 'p1' }))
+    const repos = makeRepos({ issues: { list: async ({ page, perPage }: any) => ({ items: all.slice((page - 1) * perPage, page * perPage), total: 450 }), get: undefined } })
+    expect((await checkoutProject('p1', { repos })).issues).toBe(450)
+    expect(await db.issues.count()).toBe(450)
   })
 })
