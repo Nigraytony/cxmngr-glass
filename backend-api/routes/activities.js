@@ -22,6 +22,8 @@ const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam,
 const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock')
 const { applyClientId } = require('../utils/clientId')
+const { mergeComments } = require('../utils/comments')
+const { resolveLinkedIssues } = require('../utils/linkedIssues')
 const { normalizeLogEvent } = require('../utils/logEvent')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
@@ -178,22 +180,6 @@ function normalizeActivityStatus(value) {
   const allowed = new Set(['draft', 'published', 'completed'])
   if (!allowed.has(s)) throw new Error(`Invalid status: ${s}`)
   return s
-}
-
-function normalizeIssueIds(input) {
-  if (input === null || typeof input === 'undefined') return null
-  if (!Array.isArray(input)) throw new Error('issues must be an array')
-  const out = []
-  const seen = new Set()
-  for (const raw of input) {
-    const id = String((raw && (raw.id || raw._id)) || raw || '').trim()
-    if (!id) continue
-    if (!mongoose.Types.ObjectId.isValid(id)) throw new Error(`Invalid issue id: ${id}`)
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.push(id)
-  }
-  return out
 }
 
 function normalizeObjectIdList(value, { max = 50 } = {}) {
@@ -831,7 +817,6 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
     delete incoming.projectId
     delete incoming.photos
     delete incoming.attachments
-    delete incoming.comments
     delete incoming.logs
 
     if (incoming.status !== undefined) {
@@ -860,45 +845,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
 
     // Allow updating linked issues via PATCH for ActivityEdit Issues tab.
     if (typeof issuesInput !== 'undefined') {
-      const ids = normalizeIssueIds(issuesInput)
-      const limit = 2000
-      if (ids && ids.length > limit) {
-        return res.status(400).send({ error: `Too many issues (max ${limit})` })
-      }
-      if (!ids) {
-        incoming.issues = []
-      } else {
-        // Pre-validation legacy data (before this projectId check existed)
-        // may include cross-project orphan IDs in activity.issues. Validate
-        // only the *added* IDs against the project; for IDs already on the
-        // activity, drop any whose Issue no longer belongs to this project
-        // (auto-heal) instead of rejecting the whole request.
-        const previousIds = new Set(
-          (Array.isArray(activity.issues) ? activity.issues : [])
-            .map(v => String(v && (v._id || v.id || v)))
-        )
-        const addedIds = ids.filter(id => !previousIds.has(id))
-        if (addedIds.length) {
-          const count = await Issue.countDocuments({
-            _id: { $in: addedIds },
-            projectId: activity.projectId,
-          })
-          if (count !== addedIds.length) {
-            return res.status(400).send({ error: 'One or more issues are invalid for this project' })
-          }
-        }
-        const keptPrev = ids.filter(id => previousIds.has(id))
-        let validKept = new Set()
-        if (keptPrev.length) {
-          const docs = await Issue.find(
-            { _id: { $in: keptPrev }, projectId: activity.projectId },
-            { _id: 1 }
-          ).lean()
-          validKept = new Set(docs.map(d => String(d._id)))
-        }
-        const addedSet = new Set(addedIds)
-        incoming.issues = ids.filter(id => addedSet.has(id) || validKept.has(id))
-      }
+      incoming.issues = await resolveLinkedIssues(issuesInput, activity.issues, activity.projectId)
     }
 
     if (typeof oprInput !== 'undefined') {
@@ -910,6 +857,18 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
     // Opt-in optimistic locking: 409 when client-supplied __v is stale.
     // Back-compat: no-op when the client doesn't send __v.
     const expectedVersion = readExpectedVersion(req);
+
+    if (req.body.comments !== undefined) {
+      // Judge the comments against the version the client saw.
+      if (expectedVersion !== null && expectedVersion !== activity.__v) return sendConflict(res, activity)
+      try {
+        incoming.comments = mergeComments(activity.comments, req.body.comments, req.user)
+      } catch (e) {
+        if (!e.status) throw e
+        return res.status(e.status).send({ error: e.message })
+      }
+    }
+
     const result = await applyOptimisticUpdate(
       Activity, req.params.id, incoming, expectedVersion,
       { new: true, runValidators: true }
