@@ -154,7 +154,7 @@ describe('agentRunner — pure helpers', function () {
 })
 
 describe('agent route — pure helpers', function () {
-  const { groundAssistantContent } = require('../routes/agent')._internals
+  const { groundAssistantContent } = require('../utils/agentRuns')._internals
   const { resolveModel } = require('../utils/ai')
 
   it('moves legacy and unset model ids to current defaults', function () {

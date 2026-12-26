@@ -32,7 +32,7 @@
           Unavailable
         </span>
         <button
-          v-if="agent.messages.length > 0"
+          v-if="agent.messages.length > 0 && !agent.sending"
           type="button"
           title="Clear conversation"
           class="text-white/40 hover:text-white/70 transition-colors"
@@ -156,6 +156,12 @@
                 <div v-else class="agent-reply" @click="onReplyClick" v-html="renderAgentMarkdown(msg.content)" />
               </div>
 
+              <!-- Checklist: progress while it runs; afterwards only if something is left -->
+              <div v-if="showPlan(msg)" class="px-4 py-3 rounded-2xl bg-white/5 border border-white/10">
+                <p class="text-xs font-medium text-white/80 mb-2">{{ planHeading(msg) }}</p>
+                <AgentPlan :steps="msg.plan" :running="msg.pending" />
+              </div>
+
               <!-- What changed -->
               <AgentStepSummary v-if="msg.role === 'assistant' && !msg.pending" :steps="msg.toolResults" />
             </div>
@@ -190,6 +196,7 @@
             </button>
           </div>
         </div>
+        <p v-if="agent.error" role="alert" class="text-red-300 text-xs mb-2">{{ agent.error }}</p>
         <p v-if="attachError" class="text-amber-300 text-[11px] mb-2">{{ attachError }}</p>
         <form class="flex gap-2 items-end" @submit.prevent="handleSend">
           <input
@@ -216,7 +223,7 @@
             v-model="draft"
             rows="2"
             :placeholder="attachedFiles.length ? 'Tell me what to do with these files (or press Send to analyse)…' : 'Ask me anything about this project…'"
-            :disabled="agent.sending || aiStatus !== 'ready'"
+            :disabled="aiStatus !== 'ready'"
             class="flex-1 resize-none rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/25
                    text-sm px-4 py-3 focus:outline-none focus:border-white/25 focus:bg-white/8 transition
                    disabled:opacity-40 disabled:cursor-not-allowed"
@@ -226,6 +233,18 @@
             @input="autoGrow"
           />
           <button
+            v-if="agent.running"
+            type="button"
+            :disabled="agent.stopping"
+            class="shrink-0 h-10 px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 disabled:opacity-60
+                   disabled:cursor-not-allowed text-white text-sm flex items-center gap-2 transition-colors"
+            @click="agent.stop(currentProjectId)"
+          >
+            <svg viewBox="0 0 16 16" fill="currentColor" class="w-3 h-3" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" /></svg>
+            {{ agent.stopping ? 'Stopping…' : 'Stop' }}
+          </button>
+          <button
+            v-else
             type="submit"
             :disabled="(!draft.trim() && !attachedFiles.length) || agent.sending || aiStatus !== 'ready'"
             class="shrink-0 w-10 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40
@@ -238,7 +257,8 @@
             </svg>
           </button>
         </form>
-        <p class="text-white/25 text-[11px] mt-1.5 px-1">Enter to send · Shift+Enter for new line · Attach PDFs, images, Word, Excel, CSV or text</p>
+        <p v-if="agent.running" class="text-white/50 text-[11px] mt-1.5 px-1">You can leave this page. The Agent keeps working and the result will be here when you come back.</p>
+        <p v-else class="text-white/25 text-[11px] mt-1.5 px-1">Enter to send · Shift+Enter for new line · Attach PDFs, images, Word, Excel, CSV or text</p>
       </div>
     </template>
 
@@ -246,13 +266,14 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '../../stores/project'
 import { useAuthStore } from '../../stores/auth'
 import { useAgentStore } from '../../stores/agent'
 import http from '../../utils/http'
 import { renderAgentMarkdown } from '../../utils/agentMarkdown'
+import AgentPlan from '../../components/agent/AgentPlan.vue'
 import AgentStepSummary from '../../components/agent/AgentStepSummary.vue'
 
 const route = useRoute()
@@ -338,8 +359,27 @@ async function handleSend() {
   attachedFiles.value = []
   attachError.value = ''
   resetInputHeight()
-  await agent.send(currentProjectId.value, text, files)
+  const started = await agent.send(currentProjectId.value, text, files)
+  if (!started) {
+    // Nothing was sent, so give the message back.
+    if (!draft.value) draft.value = text
+    if (!attachedFiles.value.length) attachedFiles.value = files
+    nextTick(autoGrow)
+  }
   await scrollToBottom()
+}
+
+function openSteps(msg) {
+  return (msg.plan || []).filter((s) => s.status !== 'done').length
+}
+
+function showPlan(msg) {
+  return msg.role === 'assistant' && msg.plan?.length > 0 && (msg.pending || openSteps(msg) > 0)
+}
+
+function planHeading(msg) {
+  const total = msg.plan.length
+  return msg.pending ? `${total - openSteps(msg)} of ${total} done` : `${openSteps(msg)} of ${total} not finished`
 }
 
 function onFileChange(e) {
@@ -436,6 +476,15 @@ watch(currentProjectId, async (pid) => {
 watch(() => agent.messages.length, async () => {
   await scrollToBottom()
 })
+
+// A growing checklist or the final reply: follow it, unless the user scrolled up.
+watch(() => agent.messages[agent.messages.length - 1], async () => {
+  const el = messagesEl.value
+  if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 120) await scrollToBottom()
+})
+
+// Stop polling; the job itself carries on and is picked up again on return.
+onBeforeUnmount(() => agent.clear())
 
 onMounted(() => {
   // Handoff from the setup walkthrough: pre-fill the draft so the user can review

@@ -333,7 +333,11 @@ if (require.main === module) {
   // requests finish, disconnect mongo, flush Sentry, then exit. Azure
   // App Service restarts send SIGTERM ~30s before SIGKILL.
   const { installShutdownHandlers } = require('./utils/gracefulShutdown');
-  installShutdownHandlers(server);
+  // Agent jobs run in the background; this also picks up jobs that another
+  // server left unfinished (deploy, crash).
+  const agentRuns = require('./utils/agentRuns');
+  agentRuns.startWorker();
+  installShutdownHandlers(server, { onDrain: agentRuns.shutdown });
 }
 
 module.exports = app;
