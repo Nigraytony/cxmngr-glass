@@ -18,7 +18,7 @@ const AgentRun = require('../models/agentRun')
 const AssistantChatMessage = require('../models/assistantChatMessage')
 const Project = require('../models/project')
 const { isTruthy } = require('../middleware/validate')
-const { runAgent } = require('./agentRunner')
+const { runAgent, newUsage } = require('./agentRunner')
 const { planAsText } = require('./agentPlan')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('./agentPrompt')
 const { stepsForStorage, stepsFromStorage } = require('./agentSteps')
@@ -128,7 +128,7 @@ async function finish(run, state, { status, message }) {
     $setOnInsert: { projectId: run.projectId, userId: null, role: 'assistant', content: message, toolResults: steps, plan, createdAt: new Date() },
   }, { upsert: true })
   await AgentRun.updateOne(mine(run), {
-    $set: { status, message, steps, plan, statusText: '', slot: String(run._id) },
+    $set: { status, message, steps, plan, usage: state.usage, statusText: '', slot: String(run._id) },
     $inc: { rev: 1 },
   })
   await prune(run.projectId).catch((e) => console.warn('[agent] prune failed', e && e.message))
@@ -137,7 +137,7 @@ async function finish(run, state, { status, message }) {
 /** Give the job up so another server continues it straight away. */
 function release(run, state) {
   return AgentRun.updateOne(mine(run), {
-    $set: { worker: '', leaseUntil: new Date(0), steps: stepsForStorage(state.steps), plan: state.plan, statusText: 'Paused while the server restarts…' },
+    $set: { worker: '', leaseUntil: new Date(0), steps: stepsForStorage(state.steps), plan: state.plan, usage: state.usage, statusText: 'Paused while the server restarts…' },
     $inc: { rev: 1 },
   })
 }
@@ -170,6 +170,7 @@ async function work(run, fileBlocks, halted, signal, state, save) {
     projectId: String(run.projectId),
     ledger: state.steps,
     plan: state.plan,
+    usage: state.usage,
     signal,
     isAborted: () => Boolean(halted()),
     emit: (ev) => {
@@ -196,6 +197,7 @@ async function execute(run, fileBlocks) {
 
   const state = {
     steps: stepsFromStorage(run.steps),
+    usage: { ...newUsage(), ...run.usage },
     plan: (run.plan || []).map((s) => ({ title: s.title, status: s.status })),
     statusText: run.attempts > 1 ? 'Picking up where I left off…' : 'Thinking…',
   }
@@ -212,7 +214,7 @@ async function execute(run, fileBlocks) {
           try {
             // eslint-disable-next-line no-await-in-loop
             await AgentRun.updateOne(mine(run), {
-              $set: { steps: stepsForStorage(state.steps), plan: state.plan, statusText: state.statusText },
+              $set: { steps: stepsForStorage(state.steps), plan: state.plan, usage: state.usage, statusText: state.statusText },
               $inc: { rev: 1 },
             })
           } catch (e) { console.warn('[agent] progress not saved', e && e.message) }

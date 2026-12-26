@@ -79,7 +79,9 @@ function open({ apiKey, model, system, messages, tools, signal, onToolStart }) {
         : reason ? 'length'
           : calls.length ? 'tools' : 'done'
       const text = parts.map((p) => (p.type === 'output_text' ? p.text : p.refusal || '')).filter(Boolean).join('\n').trim()
-      return { text, calls, stop }
+      const u = res.usage || {}
+      const usage = { input: u.input_tokens || 0, cached: (u.input_tokens_details && u.input_tokens_details.cached_tokens) || 0, output: u.output_tokens || 0 }
+      return { text, calls, stop, usage }
     },
     // Every output item goes back, reasoning included.
     addResults(results) {

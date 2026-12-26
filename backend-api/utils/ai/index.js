@@ -3,8 +3,9 @@
  * is no company key to fall back to.
  *
  * An adapter's open() returns a conversation:
- *   next()            → { text, calls: [{ id, name, input, invalid? }], stop }
+ *   next()            → { text, calls: [{ id, name, input, invalid? }], stop, usage }
  *                       stop: 'done' | 'tools' | 'length' | 'refusal'
+ *                       usage: { input, cached, output } tokens; input includes cached
  *   addResults([{ call, json, ok }])  answer every call of the last turn
  *   askAgain(text)                    after stop 'length' or 'done'
  */
