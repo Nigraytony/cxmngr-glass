@@ -1603,20 +1603,23 @@
 
                   <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
-                      <label class="block text-sm text-white/70">Provider</label>
+                      <label
+                        for="ai-provider"
+                        class="block text-sm text-white/70"
+                      >Provider</label>
                       <div class="relative">
                         <select
+                          id="ai-provider"
                           v-model="aiProvider"
+                          @change="onAiProviderChange"
                           class="w-full px-3 pr-10 py-2 rounded-md bg-white/10 border border-white/20 appearance-none"
                         >
-                          <option value="openai">
-                            OpenAI
-                          </option>
-                          <option value="gemini">
-                            Google Gemini
-                          </option>
-                          <option value="claude">
-                            Anthropic Claude
+                          <option
+                            v-for="p in aiProviders"
+                            :key="p.id"
+                            :value="p.id"
+                          >
+                            {{ p.label }}
                           </option>
                         </select>
                         <svg
@@ -1634,56 +1637,78 @@
                       </div>
                     </div>
                     <div>
-                      <label class="block text-sm text-white/70">Model</label>
-                      <input
+                      <label
+                        for="ai-model"
+                        class="block text-sm text-white/70"
+                      >Model</label>
+                      <AiModelPicker
+                        id="ai-model"
                         v-model="aiModel"
-                        type="text"
-                        placeholder="gpt-4o-mini"
-                        class="w-full px-3 py-2 rounded-md bg-white/10 border border-white/20 placeholder-white/40"
-                      >
+                        :models="aiModels"
+                        :default-model="aiProviderInfo.defaultModel"
+                        :loading="aiModelsLoading"
+                        :error="aiModelsError"
+                      />
                     </div>
                   </div>
 
+                  <p
+                    v-if="aiProvider === 'openrouter'"
+                    class="mt-3 text-xs text-amber-200/90"
+                  >
+                    OpenRouter passes each request, including your project data and uploaded files, to the company hosting the model. The Agent only uses hosts that say they don't store or train on it, so a few models may be unavailable.
+                  </p>
+
                   <div class="mt-3">
                     <div class="flex items-center justify-between">
-                      <label class="block text-sm text-white/70">API key</label>
+                      <label
+                        for="ai-key"
+                        class="block text-sm text-white/70"
+                      >{{ aiProviderInfo.label }} API key</label>
                       <span
                         class="text-xs px-2 py-0.5 rounded-full border"
-                        :class="aiHasKey ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100' : 'bg-white/5 border-white/10 text-white/60'"
+                        :class="aiKeySaved ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100' : 'bg-white/5 border-white/10 text-white/60'"
                       >
-                        {{ aiHasKey ? 'Saved' : 'Not set' }}
+                        {{ aiKeySaved ? 'Saved' : 'Not set' }}
                       </span>
                     </div>
                     <input
+                      id="ai-key"
                       v-model="aiKeyDraft"
                       type="password"
                       autocomplete="off"
-                      :placeholder="aiProvider === 'gemini' ? 'AIza…' : (aiProvider === 'claude' ? 'sk-ant-…' : 'sk-...')"
+                      @change="loadAiModels"
+                      :placeholder="aiKeySaved ? '••••••••' : 'Paste the key'"
                       class="w-full px-3 py-2 rounded-md bg-white/10 border border-white/20 placeholder-white/40"
                     >
                     <div class="mt-1 text-xs text-white/60">
-                      Leave blank to keep the existing key. Use “Clear key” to remove it.
+                      <template v-if="aiKeySaved">
+                        Leave blank to keep the saved key. Use “Clear key” to remove it.
+                      </template>
+                      <template v-else>
+                        AI features need this project's own key. {{ aiProviderInfo.label }} bills your account for usage. Saving a key replaces any key saved for another provider.
+                      </template>
                     </div>
                   </div>
 
                   <div class="mt-4 flex flex-wrap items-center gap-3">
                     <button
                       class="px-4 py-2 rounded bg-white/20 border border-white/30 hover:bg-white/30 text-white disabled:opacity-60"
-                      :disabled="aiSaving"
+                      :disabled="aiSaving || !aiModel"
                       @click="saveAiSettings"
                     >
                       {{ aiSaving ? 'Saving…' : 'Save AI settings' }}
                     </button>
                     <button
                       class="px-4 py-2 rounded border border-white/20 hover:bg-white/10 text-white disabled:opacity-60"
-                      :disabled="aiSaving || aiTesting"
+                      :disabled="aiSaving || aiTesting || !aiKeySaved || aiModel !== aiSavedModel"
                       @click="testAiSettings"
                     >
                       {{ aiTesting ? 'Testing…' : 'Test key' }}
                     </button>
                     <button
                       class="px-4 py-2 rounded bg-red-500/15 border border-red-500/30 text-red-200 hover:bg-red-500/25 disabled:opacity-60"
-                      :disabled="aiSaving || !aiHasKey"
+                      :disabled="aiSaving || !aiKeySaved"
                       @click="clearAiKey"
                     >
                       Clear key
@@ -2545,6 +2570,8 @@ import PermissionsModal from '../../components/PermissionsModal.vue'
 import ProjectReportSettingsCard from '../../components/projects/ProjectReportSettingsCard.vue'
 import BillingCardForm from '../../components/BillingCardForm.vue'
 import Spinner from '../../components/Spinner.vue'
+import AiModelPicker from '../../components/ai/AiModelPicker.vue'
+import type { AiModel, AiProvider } from '../../utils/aiModels'
 // inlineConfirm removed (unused in this file)
 
 const projectStore = useProjectStore()
@@ -3724,11 +3751,15 @@ function persistIssuesPageSize() {
 }
 watch(issuesPageSizeStorageKey, () => loadIssuesPageSizeLocal(), { immediate: true })
 
-// AI settings (Premium only; bring-your-own OpenAI key stored encrypted server-side)
+// AI settings (Premium only; each project brings its own key, stored encrypted server-side)
 const aiEnabled = ref(false)
-const aiProvider = ref<'openai' | 'gemini' | 'claude'>('openai')
-const aiModel = ref('gpt-4o-mini')
+const aiProviders = ref<AiProvider[]>([])
+const aiProvider = ref('openai')
+const aiModel = ref('')
 const aiHasKey = ref(false)
+// What the server has now; the form can differ until it is saved.
+const aiSavedProvider = ref('')
+const aiSavedModel = ref('')
 const aiLastVerifiedAt = ref<string | null>(null)
 const aiNotInPlan = ref(false)
 const aiError = ref('')
@@ -3736,6 +3767,14 @@ const aiKeyDraft = ref('')
 const aiSaving = ref(false)
 const aiTesting = ref(false)
 const aiLoaded = ref(false)
+const aiModels = ref<AiModel[]>([])
+const aiModelsLoading = ref(false)
+const aiModelsError = ref('')
+
+const aiProviderInfo = computed<AiProvider>(() =>
+  aiProviders.value.find((p) => p.id === aiProvider.value) || { id: aiProvider.value, label: 'AI', defaultModel: '' }
+)
+const aiKeySaved = computed(() => aiHasKey.value && aiProvider.value === aiSavedProvider.value)
 
 function aiProjectId() {
   return String(projectId || (project.value && ((project.value as any)._id || (project.value as any).id)) || '')
@@ -3746,6 +3785,45 @@ function goToSubscriptionForUpgrade(featureKey: string) {
   router.replace({ query: { ...route.query, tab: 'subscription', upgrade: featureKey } })
 }
 
+function applyAiSettings(data: any) {
+  aiProviders.value = Array.isArray(data.providers) ? data.providers : []
+  aiEnabled.value = !!data.enabled
+  aiSavedProvider.value = String(data.provider || 'openai')
+  aiSavedModel.value = String(data.model || '')
+  aiProvider.value = aiSavedProvider.value
+  aiModel.value = aiSavedModel.value
+  aiHasKey.value = !!data.hasKey
+  aiLastVerifiedAt.value = data.lastVerifiedAt ? String(data.lastVerifiedAt) : null
+  aiKeyDraft.value = ''
+  aiLoaded.value = true
+}
+
+// Ask the provider which models this key can use. Only the latest request counts.
+let aiModelsRequest = 0
+async function loadAiModels() {
+  const pid = aiProjectId()
+  const request = ++aiModelsRequest
+  const provider = aiProvider.value
+  const apiKey = aiKeyDraft.value.trim()
+  aiModels.value = []
+  aiModelsError.value = ''
+  aiModelsLoading.value = false
+  if (!pid || !aiLoaded.value) return
+  if (!apiKey && !aiKeySaved.value && provider !== 'openrouter') {
+    aiModelsError.value = `Add your ${aiProviderInfo.value.label} key below to see its models.`
+    return
+  }
+  aiModelsLoading.value = true
+  try {
+    const { data } = await http.post(`/api/projects/${pid}/ai/models`, { provider, ...(apiKey ? { apiKey } : {}) })
+    if (request === aiModelsRequest) aiModels.value = data.models || []
+  } catch (e: any) {
+    if (request === aiModelsRequest) aiModelsError.value = e?.response?.data?.error || 'Could not load the model list.'
+  } finally {
+    if (request === aiModelsRequest) aiModelsLoading.value = false
+  }
+}
+
 async function loadAiSettings() {
   const pid = aiProjectId()
   if (!pid || !isProjectAdmin.value) return
@@ -3754,14 +3832,8 @@ async function loadAiSettings() {
   aiNotInPlan.value = false
   try {
     const res = await http.get(`/api/projects/${pid}/ai`)
-    const data = res.data || {}
-    aiEnabled.value = !!data.enabled
-    const p = String(data.provider || 'openai').toLowerCase()
-    aiProvider.value = (p === 'gemini' ? 'gemini' : (p === 'claude' ? 'claude' : 'openai'))
-    aiModel.value = String(data.model || (aiProvider.value === 'gemini' ? 'gemini-3.7-flash' : (aiProvider.value === 'claude' ? 'claude-opus-5-5' : 'gpt-4o-mini')))
-    aiHasKey.value = !!data.hasKey
-    aiLastVerifiedAt.value = data.lastVerifiedAt ? String(data.lastVerifiedAt) : null
-    aiLoaded.value = true
+    applyAiSettings(res.data || {})
+    loadAiModels()
   } catch (e: any) {
     const code = e?.response?.data?.code
     if (e?.response?.status === 403 && code === 'FEATURE_NOT_IN_PLAN') {
@@ -3773,37 +3845,27 @@ async function loadAiSettings() {
   }
 }
 
-async function saveAiSettings() {
+async function putAiSettings(extra: Record<string, string>, done: string, failed: string) {
   const pid = aiProjectId()
   if (!pid) return
   aiSaving.value = true
   aiError.value = ''
   try {
-    const payload: any = {
+    const res = await http.put(`/api/projects/${pid}/ai`, {
       enabled: !!aiEnabled.value,
       provider: aiProvider.value,
-      model: String(aiModel.value || '').trim() || (aiProvider.value === 'gemini' ? 'gemini-3.7-flash' : (aiProvider.value === 'claude' ? 'claude-opus-5-5' : 'gpt-4o-mini')),
-    }
-    if (String(aiKeyDraft.value || '').trim()) payload.apiKey = String(aiKeyDraft.value).trim()
-    const res = await http.put(`/api/projects/${pid}/ai`, payload)
-    const data = res.data || {}
-    aiEnabled.value = !!data.enabled
-    {
-      const p = String(data.provider || aiProvider.value || 'openai').toLowerCase()
-      aiProvider.value = (p === 'gemini' ? 'gemini' : (p === 'claude' ? 'claude' : 'openai'))
-    }
-    aiModel.value = String(data.model || aiModel.value || (aiProvider.value === 'gemini' ? 'gemini-3.7-flash' : (aiProvider.value === 'claude' ? 'claude-opus-5-5' : 'gpt-4o-mini')))
-    aiHasKey.value = !!data.hasKey
-    aiLastVerifiedAt.value = data.lastVerifiedAt ? String(data.lastVerifiedAt) : null
-    aiKeyDraft.value = ''
-    aiLoaded.value = true
-    ui.showSuccess('AI settings saved')
+      model: aiModel.value.trim(),
+      ...extra,
+    })
+    applyAiSettings(res.data || {})
+    loadAiModels()
+    ui.showSuccess(done)
   } catch (e: any) {
     const code = e?.response?.data?.code
     if (code === 'AI_ENCRYPTION_KEY_MISSING') {
       aiError.value = 'Server is missing AI_ENCRYPTION_KEY, so project keys cannot be securely stored. Ask an admin to configure it on the backend, then try again.'
     } else {
-      aiError.value = e?.response?.data?.error || e?.message || 'Failed to save AI settings'
+      aiError.value = e?.response?.data?.error || e?.message || failed
     }
     ui.showError(aiError.value)
   } finally {
@@ -3811,25 +3873,20 @@ async function saveAiSettings() {
   }
 }
 
-async function clearAiKey() {
-  const pid = aiProjectId()
-  if (!pid) return
-  aiSaving.value = true
-  aiError.value = ''
-  try {
-    const payload: any = { enabled: !!aiEnabled.value, provider: aiProvider.value, model: String(aiModel.value || '').trim() || (aiProvider.value === 'gemini' ? 'gemini-3.7-flash' : (aiProvider.value === 'claude' ? 'claude-opus-5-5' : 'gpt-4o-mini')), apiKey: '' }
-    const res = await http.put(`/api/projects/${pid}/ai`, payload)
-    const data = res.data || {}
-    aiHasKey.value = !!data.hasKey
-    aiLastVerifiedAt.value = null
-    aiKeyDraft.value = ''
-    ui.showSuccess('AI key cleared')
-  } catch (e: any) {
-    aiError.value = e?.response?.data?.error || e?.message || 'Failed to clear AI key'
-    ui.showError(aiError.value)
-  } finally {
-    aiSaving.value = false
-  }
+// A key and a model belong to one provider, so start fresh for the new one.
+function onAiProviderChange() {
+  aiKeyDraft.value = ''
+  aiModel.value = aiProvider.value === aiSavedProvider.value ? aiSavedModel.value : aiProviderInfo.value.defaultModel
+  loadAiModels()
+}
+
+function saveAiSettings() {
+  const apiKey = aiKeyDraft.value.trim()
+  return putAiSettings(apiKey ? { apiKey } : {}, 'AI settings saved', 'Failed to save AI settings')
+}
+
+function clearAiKey() {
+  return putAiSettings({ apiKey: '' }, 'AI key cleared', 'Failed to clear AI key')
 }
 
 async function testAiSettings() {
@@ -3871,14 +3928,9 @@ watch(project, () => {
   // checkboxes can't bind to nested keys.
   ensureCxScopeDefaults()
   ensureCommissioningAgent()
+  // Opened straight on the settings tab, before the project had loaded.
+  if (activeTab.value === 'settings') loadAiSettings()
 }, { deep: false })
-
-watch(aiProvider, (p) => {
-  const next = String(p || '').toLowerCase()
-  if (next === 'gemini' && (!aiModel.value || aiModel.value === 'gpt-4o-mini' || aiModel.value.startsWith('claude'))) aiModel.value = 'gemini-3.7-flash'
-  if (next === 'claude' && (!aiModel.value || aiModel.value === 'gpt-4o-mini' || aiModel.value.startsWith('gemini'))) aiModel.value = 'claude-opus-5-5'
-  if (next === 'openai' && (!aiModel.value || aiModel.value.startsWith('gemini') || aiModel.value.startsWith('claude'))) aiModel.value = 'gpt-4o-mini'
-})
 
 function tabClass(t: string) {
   return activeTab.value === t ? 'bg-white/10 text-white font-medium' : 'bg-white/5 text-white/80'

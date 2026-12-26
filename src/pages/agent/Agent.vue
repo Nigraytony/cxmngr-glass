@@ -10,7 +10,7 @@
       >
       <div>
         <h1 class="text-white font-semibold text-lg leading-tight">Agent</h1>
-        <p v-if="currentProjectName" class="text-white/50 text-xs truncate">{{ currentProjectName }}</p>
+        <p v-if="currentProjectName" class="text-white/50 text-xs truncate">{{ currentProjectName }}<template v-if="modelName"> · {{ modelName }}</template></p>
       </div>
       <div class="ml-auto flex items-center gap-2">
         <span
@@ -269,6 +269,7 @@ const attachedFiles = ref([])
 const attachError = ref('')
 const aiStatus = ref('loading') // 'loading' | 'ready' | 'unavailable'
 const unavailableReason = ref('')
+const modelName = ref('')
 
 const MAX_FILES = 3
 const MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -302,17 +303,20 @@ async function checkAiStatus() {
   const pid = currentProjectId.value
   if (!pid) { aiStatus.value = 'unavailable'; unavailableReason.value = 'No project selected.'; return }
   aiStatus.value = 'loading'
+  modelName.value = ''
   try {
     const { data } = await http.get('/api/ai/status', { params: { projectId: pid } })
     if (data && data.ai && data.ai.canChat) {
       aiStatus.value = 'ready'
+      modelName.value = data.ai.model || ''
       unavailableReason.value = ''
     } else {
       aiStatus.value = 'unavailable'
       const reason = data && data.ai && data.ai.reason
       if (reason === 'FEATURE_NOT_IN_PLAN') unavailableReason.value = 'The Agent requires a Premium plan.'
       else if (reason === 'AI_DISABLED') unavailableReason.value = 'AI is disabled for this project. Enable it in Project Settings → AI.'
-      else if (reason === 'AI_NOT_CONFIGURED') unavailableReason.value = 'No AI key is configured. Add one in Project Settings → AI.'
+      else if (reason === 'AI_NOT_CONFIGURED') unavailableReason.value = `This project needs its own ${data.ai.providerLabel} API key. A project admin can add one in Project Settings → AI.`
+      else if (reason === 'AI_NO_MODEL') unavailableReason.value = 'No AI model is selected. Choose one in Project Settings → AI.'
       else unavailableReason.value = 'AI is not available for this project.'
     }
   } catch (e) {

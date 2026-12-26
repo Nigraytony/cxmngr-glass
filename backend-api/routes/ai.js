@@ -4,7 +4,7 @@ const { auth } = require('../middleware/auth')
 const { requireFeature, getPlan } = require('../middleware/planGuard')
 const { requireActiveProject } = require('../middleware/subscription')
 const Project = require('../models/project')
-const { decryptString } = require('../utils/encryption')
+const { PROVIDERS, ProviderError, normalizeProvider, resolveModel, hasUsableKey, projectConnection, completeText } = require('../utils/ai')
 const { rateLimit } = require('../middleware/rateLimit')
 const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
@@ -60,20 +60,6 @@ function normalizeMessages(input) {
     out.push({ role, content })
   }
   return out
-}
-
-function normalizeProvider(v) {
-  const p = asString(v).trim().toLowerCase()
-  if (p === 'google' || p === 'gemini') return 'gemini'
-  if (p === 'anthropic' || p === 'claude') return 'claude'
-  return 'openai'
-}
-
-function hasServerKeyForProvider(provider) {
-  const p = normalizeProvider(provider)
-  if (p === 'gemini') return Boolean(asString(process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim())
-  if (p === 'claude') return Boolean(asString(process.env.ANTHROPIC_API_KEY || '').trim())
-  return Boolean(asString(process.env.OPENAI_API_KEY || '').trim())
 }
 
 function normalizeTags(input) {
@@ -368,7 +354,7 @@ router.get(
       if (!isObjectId(projectId)) return res.status(400).json({ error: 'Invalid projectId' })
 
       const project = await Project.findById(projectId)
-        .select('team users subscriptionTier stripePriceId priceId subscriptionFeatures ai.enabled ai.provider ai.model ai.hasKey')
+        .select('team users subscriptionTier stripePriceId priceId subscriptionFeatures ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider')
         .lean()
       if (!project) return res.status(404).json({ error: 'Project not found' })
       if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
@@ -378,23 +364,17 @@ router.get(
 
       const ai = project.ai || {}
       const provider = normalizeProvider(ai.provider)
-      const model =
-        provider === 'gemini'
-          ? (asString(ai.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash').trim() || 'gemini-1.5-flash')
-          : provider === 'claude'
-            ? (asString(ai.model || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5').trim() || 'claude-sonnet-4-5')
-            : (asString(ai.model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim() || 'gpt-4o-mini')
+      const model = resolveModel(provider, ai.model)
       const enabled = ai.enabled === true
-      const hasProjectKey = ai.hasKey === true
-      const hasServerKey = hasServerKeyForProvider(provider)
+      const hasProjectKey = hasUsableKey(ai)
 
-      const keySource = hasProjectKey ? 'project' : (hasServerKey ? 'server' : null)
-      const canChat = planAllowsAi && enabled && (hasProjectKey || hasServerKey)
       const reason =
         !planAllowsAi ? 'FEATURE_NOT_IN_PLAN' :
         !enabled ? 'AI_DISABLED' :
-        (!hasProjectKey && !hasServerKey) ? 'AI_NOT_CONFIGURED' :
+        !hasProjectKey ? 'AI_NOT_CONFIGURED' :
+        !model ? 'AI_NO_MODEL' :
         null
+      const canChat = !reason
 
       return res.json({
         projectId,
@@ -402,10 +382,9 @@ router.get(
         ai: {
           enabled,
           provider,
+          providerLabel: PROVIDERS[provider].label,
           model,
           hasProjectKey,
-          hasServerKey,
-          keySource,
           canChat,
           ...(reason ? { reason } : {}),
         },
@@ -417,134 +396,6 @@ router.get(
   }
 )
 
-async function callOpenAiChat({ apiKey, model, messages }) {
-  const r = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.2,
-    }),
-  })
-
-  const data = await r.json().catch(() => null)
-  if (!r.ok) {
-    const msg = (data && (data.error && data.error.message)) ? data.error.message : `OpenAI error (${r.status})`
-    const err = new Error(msg)
-    err.status = 502
-    throw err
-  }
-
-  const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content
-  return asString(content).trim()
-}
-
-function splitSystemMessages(messages) {
-  const systemParts = []
-  const rest = []
-  for (const m of messages) {
-    if (m && m.role === 'system') systemParts.push(asString(m.content).trim())
-    else rest.push(m)
-  }
-  return { system: systemParts.filter(Boolean).join('\n\n').trim(), rest }
-}
-
-function toGeminiContents(messages) {
-  const out = []
-  for (const m of messages) {
-    if (!m || !m.content) continue
-    const role = m.role === 'assistant' ? 'model' : 'user'
-    out.push({ role, parts: [{ text: asString(m.content) }] })
-  }
-  return out
-}
-
-async function callGeminiChat({ apiKey, model, messages }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
-  const { system, rest } = splitSystemMessages(messages)
-  const body = {
-    contents: toGeminiContents(rest),
-    generationConfig: { temperature: 0.2 },
-  }
-  if (system) {
-    body.systemInstruction = { parts: [{ text: system }] }
-  }
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const data = await r.json().catch(() => null)
-  if (!r.ok) {
-    const msg =
-      (data && data.error && data.error.message) ? data.error.message :
-      (data && data.message) ? data.message :
-      `Gemini error (${r.status})`
-    const err = new Error(msg)
-    err.status = 502
-    throw err
-  }
-  const text =
-    data &&
-    data.candidates &&
-    data.candidates[0] &&
-    data.candidates[0].content &&
-    Array.isArray(data.candidates[0].content.parts) &&
-    data.candidates[0].content.parts[0] &&
-    data.candidates[0].content.parts[0].text
-  return asString(text).trim()
-}
-
-function toAnthropicMessages(messages) {
-  const out = []
-  for (const m of messages) {
-    if (!m || !m.content) continue
-    const role = m.role === 'assistant' ? 'assistant' : 'user'
-    out.push({ role, content: [{ type: 'text', text: asString(m.content) }] })
-  }
-  return out
-}
-
-async function callClaudeChat({ apiKey, model, messages }) {
-  const { system, rest } = splitSystemMessages(messages)
-  const body = {
-    model,
-    max_tokens: 800,
-    messages: toAnthropicMessages(rest),
-  }
-  if (system) body.system = system
-
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify(body),
-  })
-  const data = await r.json().catch(() => null)
-  if (!r.ok) {
-    const msg =
-      (data && data.error && data.error.message) ? data.error.message :
-      (data && data.message) ? data.message :
-      `Anthropic error (${r.status})`
-    const err = new Error(msg)
-    err.status = 502
-    throw err
-  }
-  // content is an array of blocks: [{type:'text', text:'...'}]
-  const blocks = data && data.content
-  const text = Array.isArray(blocks)
-    ? blocks.filter(b => b && b.type === 'text').map(b => asString(b.text)).join('\n').trim()
-    : ''
-  return text
-}
-
 // POST /api/ai/chat
 // Body: { projectId, messages: [{role, content}], context?: {...} }
 router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId'), requireObjectIdBody('projectId'), requireActiveProject, requireFeature('ai'), rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'ai-chat' }), async (req, res) => {
@@ -555,7 +406,7 @@ router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId
 
     const project = await Project.findById(projectId)
       // Avoid projection path collisions by selecting specific ai fields instead of `ai` plus nested encrypted fields.
-      .select('team users ai.enabled ai.provider ai.model ai.hasKey +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+      .select('team users ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
       .lean()
     if (!project) return res.status(404).json({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
@@ -570,29 +421,7 @@ router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId
       return res.status(200).json({ message: disallowed.message, mood: 'neutral' })
     }
 
-    // Prefer project key; fallback to server key if present
-    let apiKey = ''
-    if (ai.hasKey) {
-      try {
-        apiKey = decryptString(ai.apiKey || {})
-      } catch (e) {
-        return res.status(500).json({ error: 'AI key decryption failed (check AI_ENCRYPTION_KEY)' })
-      }
-    }
-    const provider = normalizeProvider(ai.provider)
-    if (!apiKey) {
-      if (provider === 'gemini') apiKey = asString(process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim()
-      else if (provider === 'claude') apiKey = asString(process.env.ANTHROPIC_API_KEY || '').trim()
-      else apiKey = asString(process.env.OPENAI_API_KEY || '').trim()
-    }
-    if (!apiKey) return res.status(501).json({ error: 'AI is not configured (no project key or server key)' })
-
-    const model =
-      provider === 'gemini'
-        ? (asString(ai.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash').trim() || 'gemini-1.5-flash')
-        : provider === 'claude'
-          ? (asString(ai.model || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5').trim() || 'claude-sonnet-4-5')
-        : (asString(ai.model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim() || 'gpt-4o-mini')
+    const connection = projectConnection(ai)
     const context = (req.body && typeof req.body.context === 'object' && req.body.context) ? req.body.context : null
 
     const onboarding = !!(context && context.onboarding === true && context.setupStatus)
@@ -619,19 +448,13 @@ router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId
         ctxLine = 'Context (may help): [unserializable context object]'
       }
     }
-    const messages = [
-      { role: 'system', content: system },
-      ...(ctxLine ? [{ role: 'system', content: ctxLine }] : []),
-      ...userMessages,
-    ]
-
     let text = ''
     try {
-      text = provider === 'gemini'
-        ? await callGeminiChat({ apiKey, model, messages })
-        : provider === 'claude'
-          ? await callClaudeChat({ apiKey, model, messages })
-          : await callOpenAiChat({ apiKey, model, messages })
+      text = await completeText({
+        ...connection,
+        system: [system, ctxLine, ...userMessages.filter((m) => m.role === 'system').map((m) => m.content)].filter(Boolean),
+        messages: userMessages.filter((m) => m.role !== 'system'),
+      })
     } catch (e) {
       const msg = e && e.message ? e.message : 'AI provider error'
       return res.status(502).json({ error: msg })
@@ -639,6 +462,7 @@ router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId
     const { message, mood } = extractMood(text || '')
     return res.status(200).json({ message, mood })
   } catch (err) {
+    if (err instanceof ProviderError) return res.status(err.status).json({ error: err.message, code: err.code })
     const msg = err && err.message ? String(err.message) : ''
     console.error('[ai] chat error', { reqId: req.id, error: err && (err.stack || err.message || err) })
     return res.status(500).json({ error: msg || 'AI request failed', reqId: req.id || null })
@@ -658,37 +482,14 @@ router.post('/suggest-tags', auth, requireNotDisabled('ai'), requireBodyField('p
 
     const project = await Project.findById(projectId)
       // Avoid projection path collisions by selecting specific ai fields instead of `ai` plus nested encrypted fields.
-      .select('team users tags ai.enabled ai.provider ai.model ai.hasKey +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+      .select('team users tags ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
       .lean()
     if (!project) return res.status(404).json({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
     const ai = project.ai || {}
     if (!ai.enabled) return res.status(403).json({ error: 'AI is disabled for this project' })
 
-    // Prefer project key; fallback to server key if present
-    let apiKey = ''
-    if (ai.hasKey) {
-      try {
-        apiKey = decryptString(ai.apiKey || {})
-      } catch (e) {
-        return res.status(500).json({ error: 'AI key decryption failed (check AI_ENCRYPTION_KEY)' })
-      }
-    }
-    const provider = normalizeProvider(ai.provider)
-    if (!apiKey) {
-      if (provider === 'gemini') apiKey = asString(process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || '').trim()
-      else if (provider === 'claude') apiKey = asString(process.env.ANTHROPIC_API_KEY || '').trim()
-      else apiKey = asString(process.env.OPENAI_API_KEY || '').trim()
-    }
-    if (!apiKey) return res.status(501).json({ error: 'AI is not configured (no project key or server key)' })
-
-    const model =
-      provider === 'gemini'
-        ? (asString(ai.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash').trim() || 'gemini-1.5-flash')
-        : provider === 'claude'
-          ? (asString(ai.model || process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5').trim() || 'claude-sonnet-4-5')
-          : (asString(ai.model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim() || 'gpt-4o-mini')
-
+    const connection = projectConnection(ai)
     const rawEntity = (req.body && typeof req.body.entity === 'object' && req.body.entity) ? req.body.entity : {}
     const existingTags = normalizeTags(req.body && req.body.existingTags)
     // Strictly enforce the project's tag library; request may optionally narrow it but cannot expand it.
@@ -727,18 +528,9 @@ router.post('/suggest-tags', auth, requireNotDisabled('ai'), requireBodyField('p
       `entity: ${JSON.stringify(entity).slice(0, 6000)}`,
     ].join('\n')
 
-    const messages = [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ]
-
     let text = ''
     try {
-      text = provider === 'gemini'
-        ? await callGeminiChat({ apiKey, model, messages })
-        : provider === 'claude'
-          ? await callClaudeChat({ apiKey, model, messages })
-          : await callOpenAiChat({ apiKey, model, messages })
+      text = await completeText({ ...connection, system: [system], messages: [{ role: 'user', content: user }] })
     } catch (e) {
       const msg = e && e.message ? e.message : 'AI provider error'
       return res.status(502).json({ error: msg })
@@ -753,6 +545,7 @@ router.post('/suggest-tags', auth, requireNotDisabled('ai'), requireBodyField('p
 
     return res.status(200).json({ tags })
   } catch (err) {
+    if (err instanceof ProviderError) return res.status(err.status).json({ error: err.message, code: err.code })
     const msg = err && err.message ? String(err.message) : ''
     console.error('[ai] suggest-tags error', { reqId: req.id, error: err && (err.stack || err.message || err) })
     return res.status(500).json({ error: msg || 'AI request failed', reqId: req.id || null })

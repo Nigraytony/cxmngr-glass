@@ -118,7 +118,8 @@ describe('agentContent — components and attributes', function () {
 })
 
 describe('agentRunner — pure helpers', function () {
-  const { serialKey, deriveMood, finishReply, claudeRequestOptions } = require('../utils/agentRunner')
+  const { serialKey, deriveMood, finishReply } = require('../utils/agentRunner')
+  const { requestOptions: claudeRequestOptions } = require('../utils/ai/claude')
 
   it('serialises edits to the same record and parallelises the rest', function () {
     assert.strictEqual(serialKey({ name: 'add_checklist_section', input: { id: 'a' } }, 0), 'id:a')
@@ -153,14 +154,15 @@ describe('agentRunner — pure helpers', function () {
 })
 
 describe('agent route — pure helpers', function () {
-  const { resolveModel, groundAssistantContent } = require('../routes/agent')._internals
+  const { groundAssistantContent } = require('../routes/agent')._internals
+  const { resolveModel } = require('../utils/ai')
 
   it('moves legacy and unset model ids to current defaults', function () {
-    assert.strictEqual(resolveModel('claude', { model: 'claude-sonnet-4-5' }), 'claude-opus-5-5')
-    assert.strictEqual(resolveModel('claude', { model: 'claude-3-5-sonnet-20241022' }), 'claude-opus-5-5')
-    assert.strictEqual(resolveModel('claude', { model: 'claude-fable-5-2' }), 'claude-fable-5-2')
-    assert.strictEqual(resolveModel('claude', { model: 'claude-sonnet-4-6' }), 'claude-sonnet-4-6')
-    assert.strictEqual(resolveModel('gemini', { model: 'gemini-1.5-flash' }), 'gemini-3.7-flash')
+    assert.strictEqual(resolveModel('claude', 'claude-sonnet-4-5'), 'claude-opus-5-6')
+    assert.strictEqual(resolveModel('claude', 'claude-3-5-sonnet-20241022'), 'claude-opus-5-6')
+    assert.strictEqual(resolveModel('claude', 'claude-fable-5-2'), 'claude-fable-5-2')
+    assert.strictEqual(resolveModel('claude', 'claude-sonnet-4-6'), 'claude-sonnet-4-6')
+    assert.strictEqual(resolveModel('gemini', 'gemini-1.5-flash'), 'gemini-3.8-flash')
   })
 
   it('replays record ids and failures from the tool ledger', function () {

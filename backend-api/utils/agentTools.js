@@ -2,8 +2,8 @@
  * CXMA Agent — tool definitions and executor
  *
  * Each tool is defined once in a provider-agnostic schema.
- * getClaudeTools() and getOpenAiTools() convert to provider format.
- * getGeminiTools() converts to Gemini functionDeclarations format.
+ * getClaudeTools() returns { name, description, input_schema }; the adapters in
+ * utils/ai convert that to each provider's own format.
  * executeTool() runs the actual CRUD operation against MongoDB.
  *
  * All operations are scoped to the projectId from context — cross-project
@@ -835,27 +835,6 @@ function getClaudeTools() {
   }))
 }
 
-function getOpenAiTools() {
-  return TOOLS.map((t) => ({
-    type: 'function',
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: { type: 'object', properties: t.properties, required: t.required },
-    },
-  }))
-}
-
-function getGeminiTools() {
-  return [{
-    functionDeclarations: TOOLS.map((t) => ({
-      name: t.name,
-      description: t.description,
-      parameters: { type: 'object', properties: t.properties, required: t.required.length ? t.required : undefined },
-    })),
-  }]
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -1595,8 +1574,6 @@ async function executeTool(toolName, toolInput, context) {
 
 module.exports = {
   getClaudeTools,
-  getOpenAiTools,
-  getGeminiTools,
   executeTool,
   getRecordName,
   getToolLabel,

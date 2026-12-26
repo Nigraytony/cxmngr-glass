@@ -5,7 +5,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret'
 
 // Pure helper tests — no DB, no HTTP, no network.
 const agentRouter = require('../routes/agent')
-const { fetchWithTimeout, sseSend, sseComment } = agentRouter._internals
+const { sseSend, sseComment } = agentRouter._internals
 
 function fakeRes() {
   return {
@@ -51,37 +51,6 @@ describe('agent streaming helpers', function () {
       sseSend(destroyed, { a: 1 }); sseComment(destroyed, 'x')
       assert.strictEqual(ended.body(), '')
       assert.strictEqual(destroyed.body(), '')
-    })
-  })
-
-  describe('fetchWithTimeout', function () {
-    it('rejects with a 504-tagged error when the call exceeds the budget', async function () {
-      const orig = global.fetch
-      // Never resolves on its own; only the abort signal ends it.
-      global.fetch = (_url, opts) => new Promise((_resolve, reject) => {
-        opts.signal.addEventListener('abort', () => {
-          const e = new Error('aborted'); e.name = 'AbortError'; reject(e)
-        })
-      })
-      try {
-        await assert.rejects(
-          () => fetchWithTimeout('https://example.test', {}, 20),
-          (err) => { assert.strictEqual(err.status, 504); return true },
-        )
-      } finally {
-        global.fetch = orig
-      }
-    })
-
-    it('returns the response when it resolves within the budget', async function () {
-      const orig = global.fetch
-      global.fetch = async () => ({ ok: true, status: 200 })
-      try {
-        const r = await fetchWithTimeout('https://example.test', {}, 1000)
-        assert.strictEqual(r.status, 200)
-      } finally {
-        global.fetch = orig
-      }
     })
   })
 })
