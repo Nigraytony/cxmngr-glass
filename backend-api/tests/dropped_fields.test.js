@@ -5,7 +5,7 @@ const { clearDb, withCsrf } = require('./testUtils')
 
 process.env.NODE_ENV = process.env.NODE_ENV || 'test'
 
-describe('Activity comments and equipment issue links', function () {
+describe('Fields the save routes used to drop', function () {
   this.timeout(30000)
   let app, ann, bob, projectId
 
@@ -92,6 +92,44 @@ describe('Activity comments and equipment issue links', function () {
       await ok(ann, 'patch', url, { comments: [{ text: 'A' }], __v })
       assert.strictEqual((await as(bob, 'patch', url, { comments: [{ text: 'B' }], __v })).status, 409)
       assert.deepStrictEqual(await texts(), ['A'])
+    })
+  })
+
+  describe('activity LEED fields', () => {
+    const leed = { phase: 'design', milestone: '50% CD', samplePercentage: 10, backcheckComplete: true }
+    const pick = (a) => Object.fromEntries(Object.keys(leed).map((k) => [k, a[k]]))
+    const create = async (fields = {}) => `/api/activities/${(await ok(ann, 'post', '/api/activities', { projectId, name: 'Visit', ...fields }))._id}`
+
+    it('saves them on create and update, and reads them back', async () => {
+      assert.deepStrictEqual(pick(await ok(ann, 'get', await create(leed))), leed)
+      const url = await create()
+      await ok(ann, 'patch', url, leed)
+      assert.deepStrictEqual(pick(await ok(ann, 'get', url)), leed)
+      assert.deepStrictEqual(pick(await ok(ann, 'get', `${url}?light=true`)), leed)
+      await ok(ann, 'patch', url, { name: 'Renamed' })
+      assert.deepStrictEqual(pick(await ok(ann, 'get', url)), leed)
+    })
+
+    it('can be cleared the way the form clears them', async () => {
+      const url = await create(leed)
+      await ok(ann, 'patch', url, { phase: null, milestone: '', samplePercentage: '', backcheckComplete: false })
+      assert.deepStrictEqual(pick(await ok(ann, 'get', url)), { phase: null, milestone: '', samplePercentage: null, backcheckComplete: false })
+    })
+
+    it('refuses values that make no sense', async () => {
+      const url = await create()
+      for (const bad of [{ phase: 'nope' }, { samplePercentage: 101 }, { samplePercentage: -1 }, { samplePercentage: 'ten' }]) {
+        assert.strictEqual((await as(ann, 'patch', url, bad)).status, 400, JSON.stringify(bad))
+        assert.strictEqual((await as(ann, 'post', '/api/activities', { projectId, name: 'Bad', ...bad })).status, 400, JSON.stringify(bad))
+      }
+    })
+
+    it('puts the activity under its phase, with its milestone, in the Final Report', async () => {
+      const url = await create({ type: 'Site Visit Review', phase: 'design', milestone: '50% CD' })
+      await ok(ann, 'get', `/api/projects/${projectId}/final-report`)
+      const { data } = await ok(ann, 'post', `/api/projects/${projectId}/final-report/sections/activities-by-phase/refresh`, {})
+      const row = data.groups.find((g) => g.phase === 'design').rows.find((r) => url.endsWith(String(r._id)))
+      assert.strictEqual(row.milestone, '50% CD')
     })
   })
 

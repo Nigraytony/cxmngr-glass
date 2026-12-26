@@ -165,10 +165,18 @@ function pickActivityPayload(source) {
     'sessions',
     'photoMeta',
     'attendees',
+    // Cx tracking (LEED)
+    'phase',
+    'milestone',
+    'samplePercentage',
+    'backcheckComplete',
   ]
   for (const k of allowed) {
     if (body[k] !== undefined) out[k] = body[k]
   }
+  // The form clears these to an empty value.
+  if (out.phase === '') out.phase = null
+  if (out.samplePercentage === '') out.samplePercentage = null
   return out
 }
 
