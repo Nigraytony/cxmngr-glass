@@ -25,7 +25,16 @@ const assistantChatMessageSchema = new mongoose.Schema(
         _id: false,
         tool: { type: String, default: '' },
         name: { type: String, default: '' },
+        // Record id the tool created/changed, so "now add tests to that AHU"
+        // on the next turn can find it.
+        id: { type: String, default: '' },
         success: { type: Boolean, default: false },
+        error: { type: String, default: '' },
+        // What the chat shows for the step (see utils/agentSteps.js).
+        recordType: { type: String, default: '' },
+        detail: { type: String, default: '' },
+        count: { type: Number, default: null },
+        targets: { type: [{ _id: false, id: String, name: String }], default: undefined },
       }],
       default: undefined,
     },
