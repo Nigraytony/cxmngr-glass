@@ -8,6 +8,7 @@
 // Order on signal:
 //   1. server.close() — stop accepting new connections, wait for current
 //      requests to finish naturally.
+//      Meanwhile opts.onDrain() lets background work save and hand over.
 //   2. mongoose.disconnect() — close DB connections cleanly so the
 //      cluster sees a graceful disconnect.
 //   3. observability.flush() — ship any pending Sentry events.
@@ -45,6 +46,12 @@ function installShutdownHandlers(server, opts = {}) {
     }, SHUTDOWN_TIMEOUT_MS)
     hardKill.unref()
 
+    // Background work (Agent runs) hands over while requests drain, and must be
+    // done before the database connection closes.
+    const background = Promise.resolve()
+      .then(() => (typeof opts.onDrain === 'function' ? opts.onDrain() : null))
+      .catch((e) => console.error('[shutdown] drain error:', e && e.message ? e.message : e))
+
     server.close(async (err) => {
       let exitCode = 0
       if (err) {
@@ -53,6 +60,7 @@ function installShutdownHandlers(server, opts = {}) {
       } else {
         console.info('[shutdown] http server closed')
       }
+      await background
       try {
         await mongoose.disconnect()
         console.info('[shutdown] mongoose disconnected')

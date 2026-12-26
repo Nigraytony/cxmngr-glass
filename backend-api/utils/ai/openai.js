@@ -86,7 +86,8 @@ function open({ apiKey, model, system, messages, tools, signal, onToolStart }) {
       input = [...input, ...last, ...results.map((r) => ({ type: 'function_call_output', call_id: r.call.id, output: r.json }))]
     },
     askAgain(text) {
-      input = [...input, { role: 'user', content: text }]
+      const said = last.filter((i) => i.type === 'message').flatMap((i) => i.content || []).map((c) => c.text || '').join('\n').trim()
+      input = [...input, ...(said ? [{ role: 'assistant', content: said }] : []), { role: 'user', content: text }]
     },
   }
 }

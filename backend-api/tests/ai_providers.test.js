@@ -30,6 +30,13 @@ describe('AI providers', function () {
     apiKey: 'k', model, system: ['sys'], messages: [{ role: 'user', content: 'go' }], projectId: '64b000000000000000000001', ...extra,
   })
 
+  // Provider trouble ends the run with an explanation; it does not throw.
+  async function fails(result, pattern) {
+    const r = await result
+    assert.strictEqual(r.stopped, 'error')
+    assert.match(r.message, pattern)
+  }
+
   describe('OpenAI (Responses)', function () {
     const reasoning = { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc', summary: [] }
     const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'nope', arguments: '{"a":1}' }
@@ -108,7 +115,7 @@ describe('AI providers', function () {
 
   it('OpenRouter: reports an error that arrives inside a 200 response', async function () {
     mock([json({ error: { code: 402, message: 'Insufficient credits' } })])
-    await assert.rejects(run('openrouter', 'a/b'), /out of credit/)
+    await fails(run('openrouter', 'a/b'), /out of credit/)
   })
 
   it('Claude: replays thinking blocks and asks for refusal fallbacks', async function () {
@@ -147,9 +154,9 @@ describe('AI providers', function () {
 
     it('explains a bad key and an empty account without retrying', async function () {
       mock([json({ error: { message: 'Incorrect API key provided' } }, 401)])
-      await assert.rejects(run('openai', 'm'), /rejected the API key/)
+      await fails(run('openai', 'm'), /rejected the API key/)
       mock([json({ error: { code: 'insufficient_quota', message: 'quota' } }, 429)])
-      await assert.rejects(run('openai', 'm'), /out of credit/)
+      await fails(run('openai', 'm'), /out of credit/)
     })
 
     it('stops quietly when the user leaves', async function () {

@@ -1,10 +1,11 @@
 /**
  * CXMA Agent route — /api/agent
  *
- * POST /chat    — one agent turn: loads history, runs the tool-use loop for the
- *                 project's provider (utils/agentRunner.js) and streams progress
- *                 back as Server-Sent Events when the client asks for them.
- * GET  /history — per-project chat history (most recent N messages).
+ * POST /chat                — start a job for the project's Agent; it runs in
+ *                             the background (utils/agentRuns.js).
+ * GET  /runs/:runId         — progress of a job, polled by the chat.
+ * POST /runs/:runId/stop    — stop a job.
+ * GET  /history             — per-project chat history, plus the job in progress.
  *
  * Prompt: utils/agentPrompt.js. Tools: utils/agentTools.js (+ agentContent.js
  * for checklist / test / component / attribute edits on templates and equipment).
@@ -23,19 +24,13 @@ const { requireActiveProject } = require('../middleware/subscription')
 const { rateLimit } = require('../middleware/rateLimit')
 const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
-const { projectConnection } = require('../utils/ai')
+const { ProviderError, projectConnection } = require('../utils/ai')
 const Project = require('../models/project')
 const AssistantChatMessage = require('../models/assistantChatMessage')
-const { getToolLabel } = require('../utils/agentTools')
-const { stepsForStorage, stepsFromStorage } = require('../utils/agentSteps')
-const { runAgent } = require('../utils/agentRunner')
-const { STATIC_PROMPT, buildProjectSnapshot } = require('../utils/agentPrompt')
+const AgentRun = require('../models/agentRun')
+const { stepsFromStorage } = require('../utils/agentSteps')
+const { RunError, startRun, stopRun, runForClient } = require('../utils/agentRuns')
 
-const MAX_HISTORY_MESSAGES = 30 // prior messages replayed as context
-// SSE keepalive — emitted while a provider call is in flight so the streamed
-// connection keeps sending bytes and never goes idle long enough for Azure's
-// ~230s HTTP ceiling to cut it.
-const SSE_HEARTBEAT_MS = 15_000
 const MAX_PDF_FILES = 3
 const MAX_PDF_BYTES = 10 * 1024 * 1024 // 10 MB per file
 
@@ -137,37 +132,21 @@ function isProjectMember(project, user) {
   }
 }
 
-// Write one Server-Sent Event frame. No-ops once the socket is gone so a
-// client that navigated away can't crash the run.
-function sseSend(res, event) {
-  if (!res || res.writableEnded || res.destroyed) return
+// The caller must belong to the project in body/query.projectId.
+async function requireMember(req, res, next) {
   try {
-    res.write(`data: ${JSON.stringify(event)}\n\n`)
-    if (typeof res.flush === 'function') res.flush()
-  } catch (_) { /* socket closed mid-write */ }
-}
-
-function sseComment(res, text) {
-  if (!res || res.writableEnded || res.destroyed) return
-  try { res.write(`: ${text}\n\n`) } catch (_) { /* ignore */ }
-}
-
-// Replay an assistant turn with the ledger of what its tools ACTUALLY did,
-// including record ids. History stores text only; without the ledger the
-// model on the next turn can't find the records it just made ("now add tests
-// to that AHU") and may imitate past prose without calling tools.
-function groundAssistantContent(doc) {
-  const text = asString(doc && doc.content)
-  if (!doc || doc.role !== 'assistant' || !Array.isArray(doc.toolResults)) return text
-  const tr = doc.toolResults
-  if (!tr.length) return `${text}\n\n[history note: no tools ran in this turn — nothing was created, changed or deleted.]`
-  const parts = tr.slice(0, 60).map((t) => {
-    const label = getToolLabel(t.tool) || asString(t.tool)
-    const nm = t.name ? ` "${t.name}"` : ''
-    const id = t.id ? ` (id ${t.id})` : ''
-    return t.success ? `${label}${nm}${id} ✓` : `${label}${nm} ✗ failed${t.error ? `: ${asString(t.error).slice(0, 120)}` : ''}`
-  })
-  return `${text}\n\n[history note: tools run in this turn: ${parts.join('; ')}]`
+    const projectId = asString((req.body && req.body.projectId) || (req.query && req.query.projectId)).trim()
+    if (!isObjectId(projectId)) return res.status(400).json({ error: 'Valid projectId is required' })
+    if (req.params.runId && !isObjectId(req.params.runId)) return res.status(400).json({ error: 'Invalid run id' })
+    const project = await Project.findById(projectId).select('team users').lean()
+    if (!project) return res.status(404).json({ error: 'Project not found' })
+    if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
+    req.agentProjectId = projectId
+    return next()
+  } catch (err) {
+    console.error('[agent] access check error', err && (err.stack || err.message))
+    return res.status(500).json({ error: 'Agent request failed' })
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -182,18 +161,15 @@ router.get(
   requireActiveProject,
   requireFeature('ai'),
   rateLimit({ windowMs: 60_000, max: 120, keyPrefix: 'agent-history' }),
+  requireMember,
   async (req, res) => {
     try {
-      const projectId = asString(req.query && req.query.projectId).trim()
-      if (!projectId || !isObjectId(projectId)) return res.status(400).json({ error: 'Valid projectId is required' })
-
-      const project = await Project.findById(projectId).select('team users').lean()
-      if (!project) return res.status(404).json({ error: 'Project not found' })
-      if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
-
+      const projectId = req.agentProjectId
       const rawLimit = parseInt(req.query && req.query.limit) || 50
       const limit = Math.min(100, Math.max(1, rawLimit))
 
+      // The run first: if it finishes in between, its reply is in the messages.
+      const run = await AgentRun.findOne({ slot: projectId }).lean()
       const messages = await AssistantChatMessage.find({ projectId })
         .sort({ createdAt: -1 })
         .limit(limit)
@@ -203,6 +179,7 @@ router.get(
         messages: messages.reverse().map((m) => (
           m.role === 'assistant' ? { ...m, toolResults: stepsFromStorage(m.toolResults) } : m
         )),
+        run: run ? runForClient(run) : null,
       })
     } catch (err) {
       console.error('[agent] history error', err && (err.stack || err.message))
@@ -211,7 +188,45 @@ router.get(
   }
 )
 
-// POST /api/agent/chat
+// GET /api/agent/runs/:runId?projectId=...&rev=...
+// Answers { unchanged: true } while nothing happened since `rev`.
+router.get(
+  '/runs/:runId',
+  auth,
+  // Polled every second or two, and an office shares one IP address.
+  rateLimit({ windowMs: 60_000, max: 1200, keyPrefix: 'agent-run' }),
+  requireMember,
+  async (req, res) => {
+    try {
+      const run = await AgentRun.findOne({ _id: req.params.runId, projectId: req.agentProjectId }).lean()
+      if (!run) return res.status(404).json({ error: 'Run not found' })
+      if (Number(req.query.rev) === run.rev) return res.json({ unchanged: true })
+      return res.json({ run: runForClient(run) })
+    } catch (err) {
+      console.error('[agent] run error', err && (err.stack || err.message))
+      return res.status(500).json({ error: 'Failed to load progress' })
+    }
+  }
+)
+
+// POST /api/agent/runs/:runId/stop { projectId }
+router.post(
+  '/runs/:runId/stop',
+  auth,
+  requireMember,
+  async (req, res) => {
+    try {
+      const run = await stopRun(req.agentProjectId, req.params.runId)
+      if (!run) return res.status(404).json({ error: 'Run not found' })
+      return res.json({ run: runForClient(run) })
+    } catch (err) {
+      console.error('[agent] stop error', err && (err.stack || err.message))
+      return res.status(500).json({ error: 'Could not stop the Agent' })
+    }
+  }
+)
+
+// POST /api/agent/chat → 202 { run }
 // Accepts both application/json and multipart/form-data.
 // JSON body:      { projectId, message }
 // multipart form: projectId, message, files[] (up to 3 files, 10 MB each:
@@ -238,158 +253,62 @@ router.post(
   requireActiveProject,
   requireFeature('ai'),
   rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'agent-chat' }),
+  requireMember,
   async (req, res) => {
-    // Hoisted so the catch can tear down a half-open SSE stream cleanly.
-    let streaming = false
-    let heartbeat = null
     try {
-      const projectId = asString(req.body && req.body.projectId).trim()
+      const projectId = req.agentProjectId
       const userMessage = asString(req.body && req.body.message).trim().slice(0, 8000)
       const files = Array.isArray(req.files) ? req.files.filter((f) => f && f.buffer) : []
 
       if (!userMessage && !files.length) return res.status(400).json({ error: 'message is required' })
 
       const project = await Project.findById(projectId)
-        .select('name team users ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+        .select('ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
         .lean()
-      if (!project) return res.status(404).json({ error: 'Project not found' })
-      if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
-
-      const ai = project.ai || {}
+      const ai = (project && project.ai) || {}
       if (!ai.enabled) return res.status(403).json({ error: 'AI is disabled for this project' })
 
-      let connection
-      try {
-        connection = projectConnection(ai)
-      } catch (e) {
-        return res.status(e.status || 500).json({ error: e.message, code: e.code })
-      }
-      const { provider, model, apiKey } = connection
+      const { provider } = projectConnection(ai) // throws when no key or model is set up
 
       const totalBytes = files.reduce((sum, f) => sum + (f && f.buffer ? f.buffer.length : 0), 0)
       if (files.length && provider === 'gemini' && totalBytes > 20 * 1024 * 1024) {
         console.warn('[agent] gemini attachment payload exceeds 20 MB; request may be rejected by the API')
       }
 
-      const [historyDocs, snapshot] = await Promise.all([
-        AssistantChatMessage.find({ projectId }).sort({ createdAt: -1 }).limit(MAX_HISTORY_MESSAGES).lean(),
-        buildProjectSnapshot(project),
-      ])
-      historyDocs.reverse()
-
       // Attachments become Claude-shaped content blocks (the canonical
       // intermediate format); each provider adapter translates them.
       const messageText = userMessage || 'Please analyse the attached file(s).'
-      let newUserContent = messageText
-      if (files.length) {
-        const fileBlocks = []
-        for (const f of files) {
-          try {
-            // eslint-disable-next-line no-await-in-loop
-            const blocks = await fileToBlocks(f)
-            for (const b of blocks) fileBlocks.push(b)
-          } catch (e) {
-            console.warn('[agent] failed to process attachment', f && f.originalname, e && e.message)
-          }
+      const fileBlocks = []
+      for (const f of files) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          fileBlocks.push(...await fileToBlocks(f))
+        } catch (e) {
+          console.warn('[agent] failed to process attachment', f && f.originalname, e && e.message)
         }
-        newUserContent = [...fileBlocks, { type: 'text', text: messageText }]
       }
 
-      // History must start with a user message for every provider.
-      const replay = historyDocs.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: groundAssistantContent(m) }))
-      while (replay.length && replay[0].role !== 'user') replay.shift()
-      const messages = [...replay, { role: 'user', content: newUserContent }]
-
-      // Streaming vs buffered response. The frontend opts in with
-      // `Accept: text/event-stream`. Errors above still answer with JSON.
-      streaming = asString(req.headers && req.headers.accept).includes('text/event-stream')
-        || asString(req.query && req.query.stream) === '1'
-
-      let aborted = false
-      const abortController = new AbortController()
-      if (streaming) {
-        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-        res.setHeader('Cache-Control', 'no-cache, no-transform')
-        res.setHeader('Connection', 'keep-alive')
-        res.setHeader('X-Accel-Buffering', 'no') // ask nginx/Azure not to buffer the stream
-        if (typeof req.setTimeout === 'function') req.setTimeout(0)
-        if (typeof res.setTimeout === 'function') res.setTimeout(0)
-        res.flushHeaders()
-        sseComment(res, 'open')
-        heartbeat = setInterval(() => sseComment(res, 'ping'), SSE_HEARTBEAT_MS)
-        // Client navigated away: stop the in-flight provider call and stop
-        // starting new steps. Tool calls already running finish.
-        res.on('close', () => {
-          if (!res.writableEnded) { aborted = true; abortController.abort() }
-        })
-      }
-      const emit = streaming ? (ev) => sseSend(res, ev) : null
-
-      let result
-      try {
-        result = await runAgent(provider, {
-          apiKey,
-          model,
-          system: [STATIC_PROMPT, snapshot],
-          messages,
-          projectId,
-          emit,
-          isAborted: () => aborted,
-          signal: abortController.signal,
-        })
-      } catch (e) {
-        const msg = e && e.message ? e.message : 'AI provider error'
-        console.warn('[agent] provider error', provider, model, msg)
-        if (heartbeat) { clearInterval(heartbeat); heartbeat = null }
-        if (streaming) {
-          sseSend(res, { type: 'error', error: msg })
-          return res.end()
-        }
-        return res.status(e && e.status ? e.status : 502).json({ error: msg })
-      }
-      if (heartbeat) { clearInterval(heartbeat); heartbeat = null }
-
-      const { message: replyText, mood } = result
-      const toolResults = result.toolResults || []
-
-      // Persist the user message and the reply with its tool ledger (record
-      // ids included) so the next turn can continue from real state.
-      const userId = req.user && (req.user._id || req.user.id)
       const attachmentSuffix = files.length ? ` (📎 ${files.length} file${files.length === 1 ? '' : 's'} attached)` : ''
-      await AssistantChatMessage.create({ projectId, userId, role: 'user', content: (userMessage || messageText) + attachmentSuffix })
-      await AssistantChatMessage.create({
+      const run = await startRun({
         projectId,
-        userId: null,
-        role: 'assistant',
-        content: replyText,
-        toolResults: stepsForStorage(toolResults),
+        userId: req.user && (req.user._id || req.user.id),
+        request: messageText,
+        displayText: messageText + attachmentSuffix,
+        fileBlocks,
       })
-
-      // Prune to 300 messages per project
-      const count = await AssistantChatMessage.countDocuments({ projectId })
-      if (count > 300) {
-        const oldest = await AssistantChatMessage.find({ projectId }).sort({ createdAt: 1 }).limit(count - 300).select('_id').lean()
-        if (oldest.length) await AssistantChatMessage.deleteMany({ _id: { $in: oldest.map((m) => m._id) } })
-      }
-
-      if (streaming) {
-        sseSend(res, { type: 'done', message: replyText, mood, toolResults })
-        return res.end()
-      }
-      return res.json({ message: replyText, mood, toolResults })
+      return res.status(202).json({
+        run: runForClient(run),
+        // Shown by app versions from before background runs (e.g. an older desktop app).
+        message: 'I\'ve started on this and will keep working in the background. Reopen this page in a few minutes to see the result, or update the app to follow along.',
+      })
     } catch (err) {
-      console.error('[agent] chat error', err && (err.stack || err.message))
-      if (heartbeat) { clearInterval(heartbeat); heartbeat = null }
-      if (streaming || res.headersSent) {
-        sseSend(res, { type: 'error', error: 'Agent request failed' })
-        try { return res.end() } catch (_) { return undefined }
+      if (err instanceof RunError || err instanceof ProviderError) {
+        return res.status(err.status || 500).json({ error: err.message, code: err.code })
       }
+      console.error('[agent] chat error', err && (err.stack || err.message))
       return res.status(500).json({ error: 'Agent request failed', reqId: req.id || null })
     }
   }
 )
-
-// Exposed for unit tests.
-router._internals = { sseSend, sseComment, groundAssistantContent }
 
 module.exports = router

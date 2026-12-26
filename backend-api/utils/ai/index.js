@@ -6,7 +6,7 @@
  *   next()            → { text, calls: [{ id, name, input, invalid? }], stop }
  *                       stop: 'done' | 'tools' | 'length' | 'refusal'
  *   addResults([{ call, json, ok }])  answer every call of the last turn
- *   askAgain(text)                    after stop 'length'
+ *   askAgain(text)                    after stop 'length' or 'done'
  */
 
 const { decryptString } = require('../encryption')

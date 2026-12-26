@@ -1,27 +1,11 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import http from '../utils/http'
-import { getApiBase } from '../utils/api'
-import { useAuthStore } from './auth'
 import type { AgentStep } from '../utils/agentSummary'
 
-// Read the double-submit CSRF token the same way the axios interceptor does
-// (api.ts) — value from the `csrf` cookie, or a random seed if absent.
-function csrfToken(): string {
-  try {
-    const all = String(document.cookie || '')
-    for (const part of all.split(';')) {
-      const [k, ...rest] = part.trim().split('=')
-      if (k === 'csrf') return decodeURIComponent(rest.join('=') || '')
-    }
-  } catch (e) { /* ignore */ }
-  try {
-    const arr = new Uint8Array(32)
-    crypto.getRandomValues(arr)
-    return Array.from(arr).map((b) => b.toString(16).padStart(2, '0')).join('')
-  } catch (e) {
-    return Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2)
-  }
+export interface PlanStep {
+  title: string
+  status: 'pending' | 'in_progress' | 'done'
 }
 
 export interface AgentMessage {
@@ -29,239 +13,212 @@ export interface AgentMessage {
   role: 'user' | 'assistant'
   content: string
   toolResults?: AgentStep[]
+  plan?: PlanStep[]
   createdAt: Date
   pending?: boolean
-  // Transient narrator line shown while streaming (e.g. "Creating template…").
+  // What the Agent is doing right now (e.g. "Creating template…").
   status?: string
 }
 
-// One Server-Sent Event from POST /api/agent/chat.
-interface StreamEvent {
-  type: 'status' | 'tool' | 'done' | 'error'
-  text?: string
-  entry?: AgentStep
-  message?: string
-  toolResults?: AgentStep[]
-  error?: string
+// A job on the server. It keeps going whether or not anyone is watching.
+interface AgentRun {
+  id: string
+  status: 'running' | 'done' | 'stopped' | 'failed'
+  stopRequested: boolean
+  statusText: string
+  plan: PlanStep[]
+  steps: AgentStep[]
+  message: string
+  replyId: string
+  rev: number
+}
+
+const POLL_MS = 1500
+const MAX_RETRY_MS = 15_000
+
+function wait(ms: number) {
+  return new Promise((resolve) => { setTimeout(resolve, ms) })
+}
+
+function errorText(e: any) {
+  return String(e?.response?.data?.error || (e?.response ? e.message : 'Could not reach the server.') || 'Request failed')
 }
 
 export const useAgentStore = defineStore('agent', () => {
   const messages = ref<AgentMessage[]>([])
-  const sending = ref(false)
+  const starting = ref(false)
+  const run = ref<AgentRun | null>(null)
   const loadingHistory = ref(false)
   const error = ref('')
   const loadedProjectId = ref('')
+
+  const running = computed(() => run.value?.status === 'running')
+  const stopping = computed(() => running.value && Boolean(run.value?.stopRequested))
+  const sending = computed(() => starting.value || running.value)
+
+  // Goes up whenever the chat shown changes; older requests then give up.
+  let view = 0
 
   function generateId() {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   }
 
+  function patchMessage(id: string, patch: Partial<AgentMessage>) {
+    messages.value = messages.value.map((m) => (m.id === id ? { ...m, ...patch } : m))
+  }
+
+  /** Show a run as the Agent's message: progress while it runs, then the reply. */
+  function showRun(r: AgentRun) {
+    run.value = r
+    const active = r.status === 'running'
+    const shown: AgentMessage = {
+      id: r.replyId,
+      role: 'assistant',
+      content: r.message,
+      toolResults: r.steps,
+      plan: r.plan,
+      createdAt: new Date(),
+      pending: active,
+      status: r.stopRequested && active ? 'Stopping after the current step…' : r.statusText,
+    }
+    if (messages.value.some((m) => m.id === r.replyId)) patchMessage(r.replyId, shown)
+    else messages.value = [...messages.value, shown]
+  }
+
+  async function follow(projectId: string, first: AgentRun) {
+    const mine = view
+    let rev = first.rev
+    let failures = 0
+    showRun(first)
+    while (mine === view && run.value?.status === 'running') {
+      await wait(failures ? Math.min(POLL_MS * 2 ** failures, MAX_RETRY_MS) : POLL_MS)
+      if (mine !== view) return
+      try {
+        const { data } = await http.get(`/api/agent/runs/${first.id}`, { params: { projectId, rev } })
+        if (mine !== view) return
+        if (data?.run) {
+          rev = data.run.rev
+          showRun(data.run)
+        } else if (failures) {
+          showRun(run.value!)
+        }
+        failures = 0
+      } catch (e: any) {
+        if (mine !== view) return
+        const status = e?.response?.status
+        if (status === 403 || status === 404) {
+          run.value = null
+          patchMessage(first.replyId, { pending: false, status: '', content: errorText(e) })
+          return
+        }
+        failures += 1
+        patchMessage(first.replyId, { status: 'Connection lost. Reconnecting…' })
+      }
+    }
+  }
+
+  /** Load the conversation and pick up a job that is still running. */
   async function loadHistory(projectId: string) {
-    if (!projectId) return
-    if (loadedProjectId.value === projectId) return
+    if (!projectId || loadedProjectId.value === projectId) return
+    const mine = ++view
+    run.value = null
     loadingHistory.value = true
     error.value = ''
     try {
       const { data } = await http.get('/api/agent/history', { params: { projectId, limit: 50 } })
-      const raw = Array.isArray(data && data.messages) ? data.messages : []
+      if (mine !== view) return
+      const raw = Array.isArray(data?.messages) ? data.messages : []
       messages.value = raw.map((m: Record<string, unknown>) => ({
         id: String(m._id || generateId()),
         role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
         content: String(m.content || ''),
         toolResults: Array.isArray(m.toolResults) ? (m.toolResults as AgentStep[]) : [],
+        plan: Array.isArray(m.plan) ? (m.plan as PlanStep[]) : [],
         createdAt: m.createdAt ? new Date(m.createdAt as string) : new Date(),
       }))
-      loadedProjectId.value = projectId
+      if (data?.run) void follow(projectId, data.run)
     } catch (e) {
-      // Non-fatal — start with empty history
+      if (mine !== view) return
       messages.value = []
-      loadedProjectId.value = projectId
+      error.value = `Could not load the conversation. ${errorText(e)}`
     } finally {
-      loadingHistory.value = false
+      if (mine === view) {
+        loadedProjectId.value = projectId
+        loadingHistory.value = false
+      }
     }
   }
 
-  // Update the in-flight assistant message by id (immutably, so Vue re-renders).
-  function patchMessage(id: string, patch: Partial<AgentMessage>) {
-    messages.value = messages.value.map((m) => (m.id === id ? { ...m, ...patch } : m))
-  }
-
-  // POST the turn and consume the SSE stream, updating the pending message as
-  // status/tool/done events arrive. Retries once after a token refresh on 401.
-  async function streamChat(projectId: string, trimmed: string, files: File[] | undefined, pendingId: string) {
-    const hasFiles = Array.isArray(files) && files.length > 0
-    const url = `${getApiBase()}/api/agent/chat`
-
-    const buildRequest = (): RequestInit => {
-      const headers: Record<string, string> = {
-        Accept: 'text/event-stream',
-        'X-CSRF-Token': csrfToken(),
-      }
-      try {
-        const auth = useAuthStore() as unknown as { accessToken?: string }
-        if (auth?.accessToken) headers.Authorization = `Bearer ${auth.accessToken}`
-      } catch (e) { /* cookie auth only */ }
-
-      let body: BodyInit
-      if (hasFiles) {
-        const form = new FormData()
-        form.append('projectId', projectId)
-        form.append('message', trimmed)
-        for (const f of files!) form.append('files', f)
-        body = form // browser sets the multipart Content-Type + boundary
-      } else {
-        headers['Content-Type'] = 'application/json'
-        body = JSON.stringify({ projectId, message: trimmed })
-      }
-      return { method: 'POST', credentials: 'include', headers, body }
-    }
-
-    let resp = await fetch(url, buildRequest())
-
-    // Session expired mid-send: refresh once and retry.
-    if (resp.status === 401) {
-      let refreshed = false
-      try {
-        const auth = useAuthStore() as unknown as { refresh?: () => Promise<unknown> }
-        if (typeof auth?.refresh === 'function') refreshed = Boolean(await auth.refresh())
-      } catch (e) { /* ignore */ }
-      if (refreshed) resp = await fetch(url, buildRequest())
-    }
-
-    const ctype = resp.headers.get('content-type') || ''
-    if (!resp.ok || !ctype.includes('text/event-stream') || !resp.body) {
-      // Server answered with JSON (an error, or a non-streaming fallback).
-      let msg = `Request failed (${resp.status})`
-      let payload: { message?: string; toolResults?: AgentStep[]; error?: string } | null = null
-      try { payload = await resp.json() } catch (e) { /* not json */ }
-      if (resp.ok && payload && typeof payload.message === 'string') {
-        // Graceful degradation: buffered JSON reply.
-        patchMessage(pendingId, {
-          content: String(payload.message || ''),
-          toolResults: Array.isArray(payload.toolResults) ? payload.toolResults : [],
-          status: '',
-          pending: false,
-        })
-        return
-      }
-      if (payload && payload.error) msg = payload.error
-      throw new Error(msg)
-    }
-
-    const reader = resp.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let finalised = false
-
-    const handle = (ev: StreamEvent) => {
-      if (ev.type === 'status') {
-        patchMessage(pendingId, { status: String(ev.text || '') })
-      } else if (ev.type === 'tool' && ev.entry) {
-        const existing = messages.value.find((m) => m.id === pendingId)?.toolResults || []
-        const where = ev.entry.name ? `: ${ev.entry.name}` : ''
-        patchMessage(pendingId, { toolResults: [...existing, ev.entry], status: `${ev.entry.label}${where}` })
-      } else if (ev.type === 'done') {
-        patchMessage(pendingId, {
-          content: String(ev.message || ''),
-          toolResults: Array.isArray(ev.toolResults)
-            ? ev.toolResults
-            : (messages.value.find((m) => m.id === pendingId)?.toolResults || []),
-          status: '',
-          pending: false,
-        })
-        finalised = true
-      } else if (ev.type === 'error') {
-        throw new Error(String(ev.error || 'Agent error'))
-      }
-    }
-
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let sep
-      while ((sep = buffer.indexOf('\n\n')) !== -1) {
-        const frame = buffer.slice(0, sep)
-        buffer = buffer.slice(sep + 2)
-        const dataLines = frame.split('\n').filter((l) => l.startsWith('data:'))
-        if (!dataLines.length) continue // heartbeat comment (": ping")
-        const json = dataLines.map((l) => l.slice(5).trim()).join('\n')
-        let ev: StreamEvent
-        try { ev = JSON.parse(json) } catch (e) { continue }
-        handle(ev)
-      }
-      if (finalised) break
-    }
-
-    // Stream closed without an explicit done — finalise what we have.
-    if (!finalised) {
-      patchMessage(pendingId, { pending: false, status: '' })
-    }
-  }
-
-  async function send(projectId: string, content: string, files?: File[]) {
-    const trimmed = content.trim()
-    const hasFiles = Array.isArray(files) && files.length > 0
-    if (!projectId || sending.value) return
-    if (!trimmed && !hasFiles) return
-
+  /** Start a job. False when it could not be started, so the draft can be kept. */
+  async function send(projectId: string, content: string, files: File[] = []): Promise<boolean> {
+    const text = content.trim()
+    if (!projectId || sending.value || (!text && !files.length)) return false
+    const mine = view
     error.value = ''
 
-    // Optimistically add the user message (with a lightweight attachment marker)
-    const attachSuffix = hasFiles ? ` (📎 ${files!.length} file${files!.length === 1 ? '' : 's'} attached)` : ''
-    const displayText = trimmed || 'Please analyse the attached file(s).'
-    const userMsg: AgentMessage = {
-      id: generateId(),
-      role: 'user',
-      content: displayText + attachSuffix,
-      createdAt: new Date(),
-    }
-    messages.value = [...messages.value, userMsg]
-
-    // Add a pending assistant message (typing indicator)
+    const marker = files.length ? ` (📎 ${files.length} file${files.length === 1 ? '' : 's'} attached)` : ''
+    const userId = generateId()
     const pendingId = generateId()
-    const pendingMsg: AgentMessage = {
-      id: pendingId,
-      role: 'assistant',
-      content: '',
-      createdAt: new Date(),
-      pending: true,
-      status: '',
-    }
-    messages.value = [...messages.value, pendingMsg]
+    messages.value = [
+      ...messages.value,
+      { id: userId, role: 'user', content: (text || 'Please analyse the attached file(s).') + marker, createdAt: new Date() },
+      { id: pendingId, role: 'assistant', content: '', createdAt: new Date(), pending: true, status: files.length ? 'Uploading…' : '' },
+    ]
 
-    sending.value = true
+    let body: FormData | { projectId: string; message: string } = { projectId, message: text }
+    if (files.length) {
+      body = new FormData()
+      body.append('projectId', projectId)
+      body.append('message', text)
+      for (const f of files) body.append('files', f)
+    }
+
+    starting.value = true
     try {
-      await streamChat(projectId, trimmed, files, pendingId)
-    } catch (e: unknown) {
-      const errMsg = e instanceof Error ? e.message : 'Request failed'
-      error.value = errMsg
-      patchMessage(pendingId, {
-        // Steps that finished before the error really happened, so keep them.
-        content: `Sorry, something went wrong: ${errMsg}`,
-        status: '',
-        pending: false,
-      })
+      const { data } = await http.post('/api/agent/chat', body)
+      if (mine !== view) return true
+      if (!data?.run) throw new Error('unexpected response')
+      messages.value = messages.value.filter((m) => m.id !== pendingId)
+      void follow(projectId, data.run)
+      return true
+    } catch (e: any) {
+      if (mine !== view) return true
+      messages.value = messages.value.filter((m) => m.id !== pendingId && m.id !== userId)
+      // A teammate got there first: show their job.
+      if (e?.response?.data?.code === 'AGENT_BUSY') {
+        loadedProjectId.value = ''
+        await loadHistory(projectId)
+      }
+      error.value = errorText(e)
+      return false
     } finally {
-      sending.value = false
+      starting.value = false
     }
   }
 
+  async function stop(projectId: string) {
+    const r = run.value
+    if (!r || r.status !== 'running' || r.stopRequested) return
+    error.value = ''
+    showRun({ ...r, stopRequested: true })
+    try {
+      await http.post(`/api/agent/runs/${r.id}/stop`, { projectId })
+    } catch (e) {
+      if (run.value?.id !== r.id || run.value.status !== 'running') return
+      showRun({ ...run.value, stopRequested: false })
+      error.value = `Could not stop the Agent. ${errorText(e)}`
+    }
+  }
+
+  /** Empty the chat on screen. A running job is not affected. */
   function clear() {
+    view += 1
     messages.value = []
+    run.value = null
     loadedProjectId.value = ''
+    loadingHistory.value = false
     error.value = ''
   }
 
-  return {
-    messages,
-    sending,
-    loadingHistory,
-    error,
-    loadedProjectId,
-    loadHistory,
-    send,
-    clear,
-  }
+  return { messages, sending, running, stopping, loadingHistory, error, loadedProjectId, loadHistory, send, stop, clear }
 })
