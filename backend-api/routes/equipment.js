@@ -17,6 +17,7 @@ const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam,
 const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { cascadeEquipment } = require('../utils/cascadeDelete');
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock');
+const { resolveLinkedIssues } = require('../utils/linkedIssues');
 const { applyClientId } = require('../utils/clientId');
 const runMiddleware = require('../middleware/runMiddleware');
 const multer = require('multer');
@@ -1504,7 +1505,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
     delete incoming.projectId
     delete incoming.photos
     delete incoming.attachments
-    delete incoming.issues
+    if (req.body && req.body.issues !== undefined) incoming.issues = req.body.issues
     delete incoming.logs
 
     if (typeof incoming.description === 'string') {
@@ -1619,6 +1620,10 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
           seen.add(id)
         }
       }
+    }
+
+    if (incoming.issues !== undefined) {
+      incoming.issues = await resolveLinkedIssues(incoming.issues, equipment.issues, equipment.projectId)
     }
 
     // Opt-in optimistic locking — see utils/optimisticLock.js. Critical

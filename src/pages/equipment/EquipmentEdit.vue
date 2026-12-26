@@ -3367,8 +3367,8 @@ async function linkExistingIssue(issue: any) {
     const existing = Array.isArray((form.value as any).issues) ? (form.value as any).issues as any[] : []
     const ids = existing.map(issueRefToId).filter(Boolean)
     if (!ids.includes(issueId)) ids.push(issueId)
-    ;(form.value as any).issues = ids
     await equipmentStore.updateFields(eid, { issues: ids } as any)
+    ;(form.value as any).issues = ids
     // Stamp the issue's assetId so the reverse lookup keeps working.
     try { await issuesStore.updateIssue(issueId, { assetId: eid } as any) } catch (e) { /* non-blocking */ }
     issueSearch.value = ''
@@ -3385,14 +3385,14 @@ async function onUnlinkIssue(issue: any) {
     if (!issueId || !eid) return
     const existing = Array.isArray((form.value as any).issues) ? (form.value as any).issues as any[] : []
     const next = existing.filter((ref: any) => issueRefToId(ref) !== issueId)
-    ;(form.value as any).issues = next
     await equipmentStore.updateFields(eid, { issues: next } as any)
+    ;(form.value as any).issues = next
     // If the issue still points at this equipment via assetId, clear it so the
     // reverse lookup doesn't keep it in the list after the explicit unlink.
     try {
       const current = issuesById.value[issueId]
       if (current && String((current as any).assetId || '') === eid) {
-        await issuesStore.updateIssue(issueId, { assetId: undefined } as any)
+        await issuesStore.updateIssue(issueId, { assetId: null } as any)
       }
     } catch (e) { /* non-blocking */ }
     ui.showSuccess('Issue unlinked from equipment')
@@ -3724,7 +3724,10 @@ async function save() {
   try {
     const before = JSON.parse(JSON.stringify(form.value || {}))
     ;(form.value as any).tags = normalizeTags((form.value as any).tags)
-    const saved = await equipmentStore.update(form.value as Equipment & { id: string })
+    // Issue links are saved on their own when they are added or removed.
+    const payload: any = { ...form.value }
+    delete payload.issues
+    const saved = await equipmentStore.update(payload as Equipment & { id: string })
     ui.showSuccess('Equipment saved')
     appendLog('equipment.save', 'Equipment saved', {
       tag: form.value.tag || '',

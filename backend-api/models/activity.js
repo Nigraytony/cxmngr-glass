@@ -90,7 +90,7 @@ const activitySchema = new mongoose.Schema({
     default: null,
   },
   milestone: { type: String, default: '' },
-  samplePercentage: { type: Number, default: null },
+  samplePercentage: { type: Number, min: 0, max: 100, default: null },
   backcheckComplete: { type: Boolean, default: false },
   attendees: {
     type: [
