@@ -156,6 +156,6 @@ describe('Agent tools — template & equipment content', function () {
     const fresh = await Equipment.findById(id).lean()
     assert.deepStrictEqual(fresh.checklists.map((s) => s.title), ['Section A', 'Section B', 'Section C', 'Section D', 'Section E'])
     assert.strictEqual(ledger.length, 5)
-    assert.strictEqual(results[0].entry.link, `/app/equipment/${id}`)
+    assert.strictEqual(results[0].entry.targets[0].link, `/app/equipment/${id}`)
   })
 })

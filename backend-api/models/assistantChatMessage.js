@@ -30,6 +30,11 @@ const assistantChatMessageSchema = new mongoose.Schema(
         id: { type: String, default: '' },
         success: { type: Boolean, default: false },
         error: { type: String, default: '' },
+        // What the chat shows for the step (see utils/agentSteps.js).
+        recordType: { type: String, default: '' },
+        detail: { type: String, default: '' },
+        count: { type: Number, default: null },
+        targets: { type: [{ _id: false, id: String, name: String }], default: undefined },
       }],
       default: undefined,
     },

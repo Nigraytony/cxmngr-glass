@@ -4,8 +4,8 @@
     <!-- Header -->
     <div class="shrink-0 px-6 py-4 border-b border-white/10 flex items-center gap-3">
       <img
-        :src="`/avatars/${headerMood}.png`"
-        :alt="headerMood"
+        src="/avatars/neutral.png"
+        alt=""
         class="w-10 h-10 rounded-full bg-white/10 border border-white/15 object-cover"
       >
       <div>
@@ -49,7 +49,7 @@
     <div v-if="!currentProjectId" class="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <img
         src="/avatars/neutral.png"
-        alt="neutral"
+        alt=""
         class="w-20 h-20 rounded-full bg-white/10 border border-white/15 object-cover opacity-50"
       >
       <p class="text-white/60 text-center text-sm max-w-xs">
@@ -60,8 +60,8 @@
     <!-- Not available (no AI configured or not premium) -->
     <div v-else-if="aiStatus === 'unavailable'" class="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <img
-        src="/avatars/sad.png"
-        alt="sad"
+        src="/avatars/neutral.png"
+        alt=""
         class="w-20 h-20 rounded-full bg-white/10 border border-white/15 object-cover opacity-50"
       >
       <p class="text-white/60 text-center text-sm max-w-xs">
@@ -80,7 +80,7 @@
       <!-- Messages -->
       <div
         ref="messagesEl"
-        class="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4"
+        class="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4 [color-scheme:dark]"
       >
         <!-- Empty state -->
         <div
@@ -88,8 +88,8 @@
           class="flex flex-col items-center justify-center h-full gap-6 py-12"
         >
           <img
-            src="/avatars/happy.png"
-            alt="happy"
+            src="/avatars/neutral.png"
+            alt=""
             class="w-24 h-24 rounded-full bg-white/10 border border-white/15 object-cover opacity-60"
           >
           <div class="text-center max-w-sm space-y-2">
@@ -127,12 +127,12 @@
             <!-- Agent avatar -->
             <img
               v-if="msg.role === 'assistant'"
-              :src="`/avatars/${msg.pending ? 'thinking' : (msg.mood || 'neutral')}.png`"
-              :alt="msg.pending ? 'thinking' : (msg.mood || 'neutral')"
+              src="/avatars/neutral.png"
+              alt=""
               class="shrink-0 w-7 h-7 rounded-full bg-white/10 border border-white/15 object-cover mt-0.5"
             >
 
-            <div class="flex flex-col gap-1.5 max-w-[82%]">
+            <div class="flex flex-col gap-2 min-w-0 max-w-[82%]">
               <!-- Bubble -->
               <div
                 class="px-4 py-3 rounded-2xl text-sm leading-relaxed"
@@ -148,63 +148,16 @@
                     <span class="w-1.5 h-1.5 rounded-full bg-white/50 animate-bounce" style="animation-delay: 300ms" />
                   </span>
                   <span v-if="msg.status" class="text-white/50 text-xs">{{ msg.status }}</span>
+                  <span v-if="msg.toolResults?.length" class="text-white/40 text-xs">· {{ msg.toolResults.length }} {{ msg.toolResults.length === 1 ? 'step' : 'steps' }} so far</span>
                 </span>
                 <!-- Message content -->
-                <div
-                  v-else
-                  class="whitespace-pre-wrap break-words agent-message-content"
-                  v-html="renderMarkdown(msg.content)"
-                />
+                <div v-else-if="msg.role === 'user'" class="whitespace-pre-wrap break-words">{{ msg.content }}</div>
+                <!-- eslint-disable-next-line vue/no-v-html -- sanitised in renderAgentMarkdown -->
+                <div v-else class="agent-reply" @click="onReplyClick" v-html="renderAgentMarkdown(msg.content)" />
               </div>
 
-              <!-- Tool result cards -->
-              <div
-                v-if="msg.toolResults && msg.toolResults.length > 0"
-                class="flex flex-wrap gap-1.5"
-              >
-                <template v-for="(tr, ti) in msg.toolResults" :key="ti">
-                  <!-- List result -->
-                  <div
-                    v-if="tr.records !== null && tr.records !== undefined"
-                    class="text-[11px] px-2.5 py-1 rounded-full border flex items-center gap-1.5"
-                    :class="tr.success
-                      ? 'bg-white/8 border-white/15 text-white/60'
-                      : 'bg-red-500/10 border-red-400/20 text-red-300'"
-                  >
-                    <span>{{ tr.label }}</span>
-                    <span v-if="tr.success && tr.count !== null" class="text-white/40">({{ tr.count }})</span>
-                    <span v-if="!tr.success" class="text-red-300">— {{ tr.error }}</span>
-                  </div>
-                  <!-- Delete result -->
-                  <div
-                    v-else-if="tr.deleted"
-                    class="text-[11px] px-2.5 py-1 rounded-full border bg-white/8 border-white/15 text-white/60 flex items-center gap-1.5"
-                  >
-                    <span>{{ tr.label }}</span>
-                    <span v-if="tr.name" class="text-white/40 truncate max-w-[120px]">{{ tr.name }}</span>
-                  </div>
-                  <!-- Create/update result with link -->
-                  <RouterLink
-                    v-else-if="tr.link"
-                    :to="tr.link"
-                    class="text-[11px] px-2.5 py-1 rounded-full border flex items-center gap-1.5 transition-colors"
-                    :class="tr.success
-                      ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-300 hover:bg-emerald-500/20'
-                      : 'bg-red-500/10 border-red-400/20 text-red-300'"
-                  >
-                    <span>{{ tr.label }}</span>
-                    <span v-if="tr.name" class="truncate max-w-[120px]">{{ tr.name }}</span>
-                    <svg v-if="tr.success" class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6m0 0v6m0-6L10 14"/></svg>
-                  </RouterLink>
-                  <!-- Error without link -->
-                  <div
-                    v-else-if="!tr.success"
-                    class="text-[11px] px-2.5 py-1 rounded-full border bg-red-500/10 border-red-400/20 text-red-300"
-                  >
-                    {{ tr.label }} failed: {{ tr.error }}
-                  </div>
-                </template>
-              </div>
+              <!-- What changed -->
+              <AgentStepSummary v-if="msg.role === 'assistant' && !msg.pending" :steps="msg.toolResults" />
             </div>
 
             <!-- User avatar spacer -->
@@ -294,13 +247,16 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '../../stores/project'
 import { useAuthStore } from '../../stores/auth'
 import { useAgentStore } from '../../stores/agent'
 import http from '../../utils/http'
+import { renderAgentMarkdown } from '../../utils/agentMarkdown'
+import AgentStepSummary from '../../components/agent/AgentStepSummary.vue'
 
 const route = useRoute()
+const router = useRouter()
 const projectStore = useProjectStore()
 const authStore = useAuthStore()
 const agent = useAgentStore()
@@ -329,15 +285,6 @@ const currentProjectName = computed(() => {
 const userInitial = computed(() => {
   const name = String(authStore.user?.name || authStore.user?.email || '?')
   return name.charAt(0).toUpperCase()
-})
-
-const headerMood = computed(() => {
-  if (agent.sending) return 'thinking'
-  for (let i = agent.messages.length - 1; i >= 0; i--) {
-    const m = agent.messages[i]
-    if (m && m.role === 'assistant' && !m.pending && m.mood) return m.mood
-  }
-  return 'neutral'
 })
 
 const examplePrompts = [
@@ -456,34 +403,16 @@ function clearConversation() {
 }
 
 // ---------------------------------------------------------------------------
-// Simple markdown renderer (bold, italic, code, lists, line breaks)
+// Links inside replies: app pages open in the app, everything else in a new tab
 // ---------------------------------------------------------------------------
 
-function escapeHtml(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
-function renderMarkdown(text) {
-  if (!text) return ''
-  let html = escapeHtml(String(text))
-
-  // Code blocks (``` ... ```)
-  html = html.replace(/```[\w]*\n?([\s\S]*?)```/g, '<pre class="text-xs bg-black/30 rounded p-2 my-1 overflow-x-auto"><code>$1</code></pre>')
-  // Inline code
-  html = html.replace(/`([^`]+)`/g, '<code class="text-xs bg-black/30 rounded px-1">$1</code>')
-  // Bold
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-  // Italic
-  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>')
-  // Unordered lists
-  html = html.replace(/^[ \t]*[-*•] (.+)$/gm, '<li class="ml-4 list-disc">$1</li>')
-  html = html.replace(/(<li[^>]*>[\s\S]*?<\/li>)/g, '<ul class="space-y-0.5 my-1">$1</ul>')
-  // Numbered lists
-  html = html.replace(/^[ \t]*\d+\. (.+)$/gm, '<li class="ml-4 list-decimal">$1</li>')
-  // Line breaks
-  html = html.replace(/\n/g, '<br>')
-
-  return html
+function onReplyClick(e) {
+  const a = e.target.closest?.('a[href]')
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return
+  e.preventDefault()
+  const href = a.getAttribute('href')
+  if (href.startsWith('/app/')) router.push(href)
+  else window.open(a.href, '_blank', 'noopener,noreferrer')
 }
 
 // ---------------------------------------------------------------------------
@@ -517,16 +446,24 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.agent-message-content :deep(ul) {
-  list-style: disc;
-  padding-left: 1.25rem;
-}
-.agent-message-content :deep(ol) {
-  list-style: decimal;
-  padding-left: 1.25rem;
-}
-.agent-message-content :deep(pre) {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
+.agent-reply { overflow-wrap: anywhere; }
+.agent-reply :deep(> * + *) { margin-top: 0.75rem; }
+.agent-reply :deep(:is(h1, h2, h3, h4, h5, h6)) { font-weight: 600; color: #fff; }
+.agent-reply :deep(:is(h1, h2)) { font-size: 1rem; }
+.agent-reply :deep(ul) { list-style: disc; padding-left: 1.25rem; }
+.agent-reply :deep(ol) { list-style: decimal; padding-left: 1.5rem; }
+.agent-reply :deep(li + li),
+.agent-reply :deep(li > :is(ul, ol)) { margin-top: 0.25rem; }
+.agent-reply :deep(a) { color: rgb(165 180 252); text-decoration: underline; }
+.agent-reply :deep(code) { font-size: 0.75rem; background: rgb(0 0 0 / 0.3); border-radius: 0.25rem; padding: 0 0.25rem; }
+.agent-reply :deep(pre) { background: rgb(0 0 0 / 0.3); border-radius: 0.25rem; padding: 0.5rem; overflow-x: auto; }
+.agent-reply :deep(pre code) { background: none; padding: 0; }
+.agent-reply :deep(blockquote) { border-left: 2px solid rgb(255 255 255 / 0.2); padding-left: 0.75rem; }
+.agent-reply :deep(hr) { border-color: rgb(255 255 255 / 0.15); }
+/* Wide tables scroll inside the reply instead of stretching it */
+.agent-reply :deep(table) { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.8125rem; overflow-wrap: normal; }
+.agent-reply :deep(:is(th, td)) { border: 1px solid rgb(255 255 255 / 0.15); padding: 0.375rem 0.625rem; text-align: left; vertical-align: top; }
+/* Keep equipment tags such as CHWP-1 on one line */
+.agent-reply :deep(td:first-child) { white-space: nowrap; }
+.agent-reply :deep(th) { background: rgb(255 255 255 / 0.06); font-weight: 600; }
 </style>

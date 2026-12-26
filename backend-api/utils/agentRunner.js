@@ -23,10 +23,9 @@ const {
   getGeminiTools,
   executeTool,
   compactForModel,
-  getRecordLink,
-  getRecordName,
   getToolLabel,
 } = require('./agentTools')
+const { buildStep, isMutation } = require('./agentSteps')
 
 // Small content tools mean more calls per build; a full template is ~10 calls
 // but they arrive in 2–3 model turns because they run in parallel.
@@ -41,11 +40,6 @@ const CLAUDE_EFFORT = ['low', 'medium', 'high', 'xhigh', 'max'].includes(process
 const TRUNCATION_NUDGE =
   'Your previous response hit the output limit and was cut off. None of its tool calls ran. ' +
   'Redo the work in smaller calls — one checklist section or one functional test per call.'
-
-const MUTATION_PREFIXES = ['create_', 'update_', 'delete_', 'add_', 'remove_', 'upsert_', 'set_', 'apply_']
-function isMutation(name) {
-  return MUTATION_PREFIXES.some((p) => String(name || '').startsWith(p))
-}
 
 function asString(v) {
   return typeof v === 'string' ? v : (v == null ? '' : String(v))
@@ -65,22 +59,6 @@ function serialKey(call, index) {
   return `solo:${index}`
 }
 
-function buildToolResultEntry(toolName, result) {
-  const record = result && result.record ? result.record : null
-  return {
-    tool: toolName,
-    label: getToolLabel(toolName),
-    success: Boolean(result && result.success),
-    record,
-    records: (result && result.records) || null,
-    count: result && result.count != null ? result.count : null,
-    link: record ? getRecordLink(toolName, record, result) : null,
-    name: (result && result.name) || (record ? getRecordName(record) : null),
-    deleted: Boolean(result && result.deleted),
-    error: (result && result.error) || null,
-  }
-}
-
 const STATUS_VERBS = {
   add_checklist_section: 'Adding checklist section',
   add_functional_test: 'Adding functional test',
@@ -97,7 +75,8 @@ function statusFor(calls) {
     const what = (c.input && (c.input.title || c.input.name || c.input.tag)) || ''
     return `${verb}${what ? `: ${asString(what).slice(0, 60)}` : ''}…`
   }
-  return `Running ${calls.length} actions…`
+  if (calls.every((c) => c.name === calls[0].name)) return `${STATUS_VERBS[calls[0].name] || getToolLabel(calls[0].name)} (${calls.length})…`
+  return `Working on ${calls.length} steps…`
 }
 
 /**
@@ -123,7 +102,7 @@ async function runToolCalls(calls, { projectId, emit, ledger }) {
       } catch (e) {
         result = { success: false, error: (e && e.message) || 'Tool failed' }
       }
-      const entry = buildToolResultEntry(call.name, result)
+      const entry = buildStep(call.name, result, call.input || {})
       ledger.push(entry)
       if (emit) emit({ type: 'tool', entry })
       results[i] = { call, result, entry, modelJson: JSON.stringify(compactForModel(call.name, result)) }

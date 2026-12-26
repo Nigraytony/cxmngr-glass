@@ -27,6 +27,7 @@ const { decryptString } = require('../utils/encryption')
 const Project = require('../models/project')
 const AssistantChatMessage = require('../models/assistantChatMessage')
 const { getToolLabel } = require('../utils/agentTools')
+const { stepsForStorage, stepsFromStorage } = require('../utils/agentSteps')
 const { runAgent } = require('../utils/agentRunner')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('../utils/agentPrompt')
 
@@ -228,16 +229,6 @@ function groundAssistantContent(doc) {
   return `${text}\n\n[history note: tools run in this turn: ${parts.join('; ')}]`
 }
 
-function ledgerForStorage(toolResults) {
-  return (toolResults || []).slice(0, 80).map((t) => ({
-    tool: asString(t && t.tool),
-    name: asString((t && t.name) || ''),
-    id: asString((t && t.record && t.record._id) || ''),
-    success: Boolean(t && t.success),
-    error: t && t.error ? asString(t.error).slice(0, 200) : '',
-  }))
-}
-
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
@@ -267,7 +258,11 @@ router.get(
         .limit(limit)
         .lean()
 
-      return res.json({ messages: messages.reverse() })
+      return res.json({
+        messages: messages.reverse().map((m) => (
+          m.role === 'assistant' ? { ...m, toolResults: stepsFromStorage(m.toolResults) } : m
+        )),
+      })
     } catch (err) {
       console.error('[agent] history error', err && (err.stack || err.message))
       return res.status(500).json({ error: 'Failed to load history' })
@@ -430,7 +425,7 @@ router.post(
         userId: null,
         role: 'assistant',
         content: replyText,
-        toolResults: ledgerForStorage(toolResults),
+        toolResults: stepsForStorage(toolResults),
       })
 
       // Prune to 300 messages per project
@@ -458,6 +453,6 @@ router.post(
 )
 
 // Exposed for unit tests.
-router._internals = { fetchWithTimeout, sseSend, sseComment, resolveModel, groundAssistantContent, ledgerForStorage }
+router._internals = { fetchWithTimeout, sseSend, sseComment, resolveModel, groundAssistantContent }
 
 module.exports = router

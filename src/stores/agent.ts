@@ -3,12 +3,7 @@ import { ref } from 'vue'
 import http from '../utils/http'
 import { getApiBase } from '../utils/api'
 import { useAuthStore } from './auth'
-import { ASSISTANT_MOODS, type AssistantMood } from './ai'
-
-function coerceMood(v: unknown): AssistantMood {
-  const s = typeof v === 'string' ? v.toLowerCase() : ''
-  return (ASSISTANT_MOODS as readonly string[]).includes(s) ? (s as AssistantMood) : 'neutral'
-}
+import type { AgentStep } from '../utils/agentSummary'
 
 // Read the double-submit CSRF token the same way the axios interceptor does
 // (api.ts) — value from the `csrf` cookie, or a random seed if absent.
@@ -29,39 +24,24 @@ function csrfToken(): string {
   }
 }
 
-export interface ToolResult {
-  tool: string
-  label: string
-  success: boolean
-  record?: Record<string, unknown> | null
-  records?: Record<string, unknown>[] | null
-  count?: number | null
-  link?: string | null
-  name?: string | null
-  deleted?: boolean
-  error?: string | null
-}
-
 export interface AgentMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
-  toolResults?: ToolResult[]
+  toolResults?: AgentStep[]
   createdAt: Date
   pending?: boolean
   // Transient narrator line shown while streaming (e.g. "Creating template…").
   status?: string
-  mood?: AssistantMood
 }
 
 // One Server-Sent Event from POST /api/agent/chat.
 interface StreamEvent {
   type: 'status' | 'tool' | 'done' | 'error'
   text?: string
-  entry?: ToolResult
+  entry?: AgentStep
   message?: string
-  mood?: string
-  toolResults?: ToolResult[]
+  toolResults?: AgentStep[]
   error?: string
 }
 
@@ -88,7 +68,7 @@ export const useAgentStore = defineStore('agent', () => {
         id: String(m._id || generateId()),
         role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
         content: String(m.content || ''),
-        toolResults: [],
+        toolResults: Array.isArray(m.toolResults) ? (m.toolResults as AgentStep[]) : [],
         createdAt: m.createdAt ? new Date(m.createdAt as string) : new Date(),
       }))
       loadedProjectId.value = projectId
@@ -152,14 +132,13 @@ export const useAgentStore = defineStore('agent', () => {
     if (!resp.ok || !ctype.includes('text/event-stream') || !resp.body) {
       // Server answered with JSON (an error, or a non-streaming fallback).
       let msg = `Request failed (${resp.status})`
-      let payload: { message?: string; mood?: string; toolResults?: ToolResult[]; error?: string } | null = null
+      let payload: { message?: string; toolResults?: AgentStep[]; error?: string } | null = null
       try { payload = await resp.json() } catch (e) { /* not json */ }
       if (resp.ok && payload && typeof payload.message === 'string') {
         // Graceful degradation: buffered JSON reply.
         patchMessage(pendingId, {
           content: String(payload.message || ''),
           toolResults: Array.isArray(payload.toolResults) ? payload.toolResults : [],
-          mood: coerceMood(payload.mood),
           status: '',
           pending: false,
         })
@@ -179,14 +158,14 @@ export const useAgentStore = defineStore('agent', () => {
         patchMessage(pendingId, { status: String(ev.text || '') })
       } else if (ev.type === 'tool' && ev.entry) {
         const existing = messages.value.find((m) => m.id === pendingId)?.toolResults || []
-        patchMessage(pendingId, { toolResults: [...existing, ev.entry] })
+        const where = ev.entry.name ? `: ${ev.entry.name}` : ''
+        patchMessage(pendingId, { toolResults: [...existing, ev.entry], status: `${ev.entry.label}${where}` })
       } else if (ev.type === 'done') {
         patchMessage(pendingId, {
           content: String(ev.message || ''),
           toolResults: Array.isArray(ev.toolResults)
             ? ev.toolResults
             : (messages.value.find((m) => m.id === pendingId)?.toolResults || []),
-          mood: coerceMood(ev.mood),
           status: '',
           pending: false,
         })
@@ -259,11 +238,10 @@ export const useAgentStore = defineStore('agent', () => {
       const errMsg = e instanceof Error ? e.message : 'Request failed'
       error.value = errMsg
       patchMessage(pendingId, {
+        // Steps that finished before the error really happened, so keep them.
         content: `Sorry, something went wrong: ${errMsg}`,
-        toolResults: [],
         status: '',
         pending: false,
-        mood: 'sad' as AssistantMood,
       })
     } finally {
       sending.value = false

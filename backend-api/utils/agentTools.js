@@ -860,7 +860,7 @@ function getGeminiTools() {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Return a short human-readable label for a tool result (used in UI chips). */
+/** Return a short human-readable label for a tool result (used in the chat's step list). */
 function getToolLabel(toolName) {
   const labels = {
     get_project_summary: 'Project summary',
@@ -886,30 +886,6 @@ const CONTENT_TOOLS = new Set([
   'add_functional_test', 'update_functional_test', 'remove_functional_test', 'get_functional_test',
   'upsert_components', 'remove_components', 'set_attributes',
 ])
-
-/** Return the frontend navigation link for a record. */
-function getRecordLink(toolName, record, result) {
-  if (!record || !record._id) return null
-  const id = String(record._id)
-  if (toolName === 'create_equipment_from_template' || toolName === 'apply_template_to_equipment') return `/app/equipment/${id}`
-  if (CONTENT_TOOLS.has(toolName)) {
-    const kind = result && result.recordType
-    if (kind === 'equipment') return `/app/equipment/${id}`
-    if (kind === 'template') return `/app/templates/${id}`
-    return null
-  }
-  const module = toolName.replace(/^(create|update|delete|list|get)_/, '').replace(/_from_preset$/, '')
-  const map = {
-    task: `/app/tasks/${id}`,
-    activity: `/app/activities/${id}`,
-    equipment: `/app/equipment/${id}`,
-    issue: `/app/issues/${id}`,
-    space: `/app/spaces/${id}`,
-    template: `/app/templates/${id}`,
-    system: `/app/systems/${id}`,
-  }
-  return map[module] || null
-}
 
 /** Pick a display name for a record */
 function getRecordName(record) {
@@ -1622,7 +1598,6 @@ module.exports = {
   getOpenAiTools,
   getGeminiTools,
   executeTool,
-  getRecordLink,
   getRecordName,
   getToolLabel,
   compactForModel,
