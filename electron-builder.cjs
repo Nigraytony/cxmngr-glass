@@ -11,7 +11,13 @@
 //
 // macOS signing is unaffected: it's still driven by CSC_LINK / CSC_KEY_PASSWORD
 // (+ APPLE_* for notarization). When no cert is configured the electron:* scripts
-// set CSC_IDENTITY_AUTO_DISCOVERY=false so the build stays unsigned.
+// set CSC_IDENTITY_AUTO_DISCOVERY=false and the app is signed ad hoc (below).
+
+// With no Apple certificate the app still gets a complete ad-hoc signature.
+// Without one its seal is broken and macOS calls a downloaded copy "damaged";
+// with it, people can allow the app in System Settings. The hardened runtime
+// only accepts libraries from the same Apple team, which ad-hoc code lacks.
+const signMac = Boolean(process.env.CSC_LINK || process.env.CSC_NAME)
 
 const signWindows = process.env.CXMA_SIGN_WIN === '1'
 
@@ -43,6 +49,7 @@ const config = {
   mac: {
     target: ['dmg', 'zip'],
     category: 'public.app-category.productivity',
+    ...(!signMac && { identity: '-', hardenedRuntime: false }),
   },
 
   win: {

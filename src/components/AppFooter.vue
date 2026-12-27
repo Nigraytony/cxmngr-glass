@@ -5,6 +5,13 @@
         © {{ year }} cxma
       </div>
       <div class="flex flex-wrap gap-x-4 gap-y-1">
+        <router-link
+          class="hover:text-white/70"
+          :to="{ name: 'download' }"
+        >
+          Desktop app (beta)
+        </router-link>
+        <span class="text-white/20">•</span>
         <a
           class="hover:text-white/70"
           href="mailto:support@cxma.app"
