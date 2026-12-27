@@ -1019,7 +1019,7 @@ const templatesReportCtx = () => ({ spacesById: (spacesStore as any).byId || {} 
 async function fetchAllFilteredTemplates(): Promise<any[]> {
   const pid = String(projectStore.currentProjectId || '')
   if (!pid) return []
-  const baseParams: any = { projectId: pid }
+  const baseParams: any = { projectId: pid, includeDetails: 1 }
   if (search.value) baseParams.search = search.value
   if (typeFilter.value) baseParams.type = typeFilter.value
   if (systemFilter.value) baseParams.system = systemFilter.value
