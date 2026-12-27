@@ -19,22 +19,36 @@
 
       <!-- Footer links -->
       <div class="flex flex-wrap gap-4 md:gap-6">
-        <a
-          href="#product"
+        <RouterLink
+          :to="{ path: '/', hash: '#product' }"
           class="hover:text-slate-700 dark:hover:text-slate-200"
-        >Product</a>
-        <a
-          href="#features"
+        >
+          Product
+        </RouterLink>
+        <RouterLink
+          :to="{ path: '/', hash: '#features' }"
           class="hover:text-slate-700 dark:hover:text-slate-200"
-        >Workflows</a>
-        <a
-          href="#roles"
+        >
+          Workflows
+        </RouterLink>
+        <RouterLink
+          :to="{ path: '/', hash: '#roles' }"
           class="hover:text-slate-700 dark:hover:text-slate-200"
-        >Roles</a>
-        <a
-          href="#pricing"
+        >
+          Roles
+        </RouterLink>
+        <RouterLink
+          :to="{ path: '/', hash: '#pricing' }"
           class="hover:text-slate-700 dark:hover:text-slate-200"
-        >Pricing</a>
+        >
+          Pricing
+        </RouterLink>
+        <RouterLink
+          :to="{ name: 'download' }"
+          class="hover:text-slate-700 dark:hover:text-slate-200"
+        >
+          Desktop app (beta)
+        </RouterLink>
       </div>
 
       <!-- Copyright -->
@@ -46,5 +60,7 @@
 </template>
 
 <script setup lang="ts">
+import { RouterLink } from 'vue-router'
+
 const year = new Date().getFullYear()
 </script>

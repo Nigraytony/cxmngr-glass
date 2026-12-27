@@ -6,12 +6,19 @@
   (run `desktop-v0.1.0-test.2`, 2026-07-14): electron-builder signs via the `cxma-desktop-ci`
   service principal and the installer passes a `Get-AuthenticodeSignature` = Valid check.
   Ship a signed build by tagging `desktop-v<version>` (no `-test` suffix).
-- **macOS: unsigned.** Builds and uploads fine, but no Apple cert yet — see §2 to enable
-  signing + notarization. Optional; only needed when distributing Mac builds.
+- **macOS: signed ad hoc.** No Apple cert yet, so people must allow the app once in System
+  Settings → Privacy & Security. See §2 to enable signing + notarization, which removes that step.
 
 `.github/workflows/electron-build.yml` builds on both platforms and uploads installers as
 artifacts. Because it passes `--publish never`, tagging does NOT create a GitHub Release —
 downloads come from the run's artifacts.
+
+**Offering a version on https://app.cxma.io/download:**
+1. Raise the version in `package.json` and `DESKTOP_VERSION` in `src/utils/desktopRelease.ts`
+   (a test keeps them equal), and push the `desktop-v<version>` tag.
+2. When the build passes, create a GitHub release on that tag with the `.dmg` and `.exe` from
+   the run's artifacts. Mark it as a pre-release while the app is in beta.
+3. Then release the website, so its links never point at a missing file.
 
 ---
 

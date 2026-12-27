@@ -113,6 +113,16 @@ jobs:
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
 
+      # No certificate: the app is signed ad hoc. A broken seal would make macOS
+      # call the downloaded app "damaged", with no way to allow it.
+      - name: Verify macOS ad-hoc signature
+        if: runner.os == 'macOS' && steps.signing.outputs.signed != 'true'
+        run: |
+          set -euo pipefail
+          app=$(find release -maxdepth 3 -name '*.app' -type d | head -1)
+          [ -n "$app" ] || { echo "::error::no .app found under release/"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+
       - name: Verify Windows signature
         if: runner.os == 'Windows' && steps.signing.outputs.signed == 'true'
         shell: pwsh

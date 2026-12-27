@@ -2109,7 +2109,12 @@
               </div>
               <p class="text-xs text-white/60 mb-2">
                 Adds a check-out / check-in control to the sidebar so you can work on this
-                project without a connection. Applies to this browser/device only.
+                project without a connection. Applies to this browser/device only. For work in the
+                field, use the
+                <router-link
+                  :to="{ name: 'download' }"
+                  class="underline hover:text-white"
+                >desktop app</router-link>.
               </p>
               <label class="flex items-center gap-2 text-sm text-white/80">
                 <input
