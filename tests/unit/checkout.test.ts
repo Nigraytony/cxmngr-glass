@@ -48,6 +48,41 @@ describe('checkInProject', () => {
     ])
   })
 
+  it.each(['activity', 'equipment'])('sends comments and issue links of a new %s once the issues exist', async (entity) => {
+    const repo = entity === 'activity' ? 'activities' : 'equipment'
+    const comments = [{ userId: 'u', text: 'hi', createdAt: '2027-01-05T10:00:00.000Z' }]
+    await outbox.recordWrite({ entity, op: 'create', entityId: 'r1', projectId: 'p1', payload: { _id: 'r1', name: 'New' } })
+    await outbox.recordWrite({ entity: 'issue', op: 'create', entityId: 'i1', projectId: 'p1', payload: { _id: 'i1' } })
+    await outbox.recordWrite({ entity, op: 'update', entityId: 'r1', projectId: 'p1', payload: { issues: ['i1'], comments } })
+
+    const repos = makeRepos()
+    const report = await checkInProject({ repos })
+    expect(report).toMatchObject({ applied: 2, review: 0, remaining: 0, failed: [] })
+    expect(repos.calls).toEqual([
+      [`${repo}.create`, { _id: 'r1', name: 'New' }],
+      ['issues.create', { _id: 'i1' }],
+      [`${repo}.update`, 'r1', { issues: ['i1'], comments }, { expectedVersion: 0 }],
+    ])
+  })
+
+  it('keeps comments and links queued when the connection drops after the create', async () => {
+    await outbox.recordWrite({ entity: 'activity', op: 'create', entityId: 'a1', projectId: 'p1', payload: { _id: 'a1', name: 'New', issues: ['i1'] } })
+    const down = makeRepos({ activities: { update: async () => { throw new Error('Network Error') } } })
+    expect(await checkInProject({ repos: down })).toMatchObject({ aborted: true, remaining: 1 })
+    const repos = makeRepos()
+    expect(await checkInProject({ repos })).toMatchObject({ applied: 1, remaining: 0 })
+    expect(repos.calls).toEqual([['activities.update', 'a1', { issues: ['i1'] }, { expectedVersion: 0 }]])
+  })
+
+  it('creates records before the edits that link to them', async () => {
+    await outbox.enqueue({ entity: 'activity', op: 'update', entityId: 'a1', projectId: 'p1', payload: { issues: ['i1'] }, expectedVersion: 1 })
+    await outbox.enqueue({ entity: 'issue', op: 'create', entityId: 'i1', projectId: 'p1', payload: { equipmentIds: ['e1'] } })
+    await outbox.enqueue({ entity: 'equipment', op: 'create', entityId: 'e1', projectId: 'p1', payload: {} })
+    const repos = makeRepos()
+    await checkInProject({ repos })
+    expect(repos.calls.map((c: any) => c[0])).toEqual(['equipment.create', 'issues.create', 'activities.update'])
+  })
+
   // A server holding one record, with the same version check as the backend.
   function server(entity: string, record: any) {
     const state = { record, sent: [] as any[], created: [] as any[] }

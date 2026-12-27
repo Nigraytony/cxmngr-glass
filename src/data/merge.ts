@@ -146,10 +146,52 @@ export function mergeRecord(base: any, mine: any, theirs: any, choices: Record<s
     return out
   }
 
+  // Comments written offline have no id yet, and issue comments are saved without
+  // one, so they are known by who wrote them and when. Removing an activity
+  // comment takes a `{ _id, removed: true }` entry (backend-api/utils/comments.js).
+  function mergeComments(b: any[], m: any[], t: any[], path: string[], label: string[]): any[] {
+    const keyOf = (c: any) => (c.createdAt ? `${c.userId?._id || c.userId || ''}@${new Date(c.createdAt).getTime()}` : String(c._id || c.text))
+    const byKey = (l: any[]) => new Map<string, any>(l.map((c) => [keyOf(c), c]))
+    const markers = new Map<string, any>()
+    for (const c of m.filter((x) => x.removed)) {
+      const known = [...t, ...b].find((x) => String(x._id) === String(c._id))
+      if (known) markers.set(keyOf(known), c)
+    }
+    const [before, ours, now] = [byKey(b), byKey(m.filter((x) => !x.removed)), byKey(t)]
+    const textLabel = (c: any) => [...label, String(c.text || '').slice(0, 60)]
+    const out: any[] = []
+    const removed: any[] = []
+    for (const [key, c] of now) {
+      const [old, own] = [before.get(key), ours.get(key)]
+      if (!own && (old || markers.has(key))) {
+        const text = merge((old || c).text, undefined, c.text, [...path, key], textLabel(c))
+        if (text !== undefined) out.push(c)
+        else if (markers.has(key)) removed.push(markers.get(key))
+        continue
+      }
+      const text = own ? merge(old?.text, own.text, c.text, [...path, key], textLabel(c)) : c.text
+      out.push(text === c.text ? c : { ...c, text })
+    }
+    for (const [key, own] of ours) {
+      if (now.has(key)) continue
+      const old = before.get(key)
+      if (!old) { out.push(own); continue }
+      // Removed by someone else. An edited one can be posted again, as a new comment.
+      const text = merge(old.text, own.text, undefined, [...path, key], textLabel(own))
+      if (text === undefined) continue
+      const { _id, ...again } = own
+      out.push(again)
+    }
+    return [...out, ...removed]
+  }
+
   function merge(b: any, m: any, t: any, path: string[], label: string[]): any {
     if (same(m, t) || same(m, b)) return t
     if (same(t, b)) return m
-    if (Array.isArray(m) && Array.isArray(t) && (Array.isArray(b) || isEmpty(b))) return mergeList(b || [], m, t, path, label)
+    if (Array.isArray(m) && Array.isArray(t) && (Array.isArray(b) || isEmpty(b))) {
+      const combine = path.length === 1 && path[0] === 'comments' ? mergeComments : mergeList
+      return combine(b || [], m, t, path, label)
+    }
     if (isObject(m) && isObject(t) && isObject(b)) {
       const out: any = {}
       for (const k of new Set([...Object.keys(t), ...Object.keys(m)])) {

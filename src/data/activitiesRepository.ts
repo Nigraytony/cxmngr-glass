@@ -112,6 +112,8 @@ export const activitiesRepository = {
         const current = await db.activities.get(id)
         const clean: any = (payload as any).photos !== undefined ? { ...payload, photos: stripLocalPhotos((payload as any).photos) } : payload
         const merged = { ...(current || {}), ...clean, _id: id, updatedAt: nowIso() }
+        // The queue remembers which comments to remove; the local copy just lacks them.
+        if (Array.isArray(merged.comments)) merged.comments = merged.comments.filter((c: any) => !c?.removed)
         await db.activities.put(toPlain(merged))
         const projectId = String((current && current.projectId) || (payload as any).projectId || getCheckedOutProjectId() || '')
         // Capture the version we based this edit on for check-in optimistic locking.

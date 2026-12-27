@@ -51,6 +51,13 @@ compared with the server field by field, and every difference is asked about.
 
 Lists are matched by `key`, `id` or `_id`, or by position when neither side
 removed, reordered or reworded items. Otherwise the whole list is one question.
+Comments are matched by author and time instead, because one written offline has
+no id yet. Removed activity comments stay in the queued list as
+`{ _id, removed: true }`, which is what the server needs to delete them.
+
+New records are sent before edits, in the order equipment, activities, actions,
+issues. The comments and linked issues of a new record follow as an edit, since
+creating it ignores them and the issues may not exist yet.
 
 ### Opening the app offline
 

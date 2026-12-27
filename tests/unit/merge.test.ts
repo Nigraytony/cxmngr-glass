@@ -95,3 +95,48 @@ describe('same', () => {
     expect(same('yes', 'no')).toBe(false)
   })
 })
+
+describe('mergeRecord with comments', () => {
+  const at = (n: number) => `2027-01-0${n}T10:00:00.000Z`
+  const c = (n: number, text: string, extra = {}) => ({ _id: `c${n}`, userId: 'ann', text, createdAt: at(n), ...extra })
+  const written = (n: number, text: string) => ({ userId: 'ann', text, createdAt: at(n) }) // offline: no id yet
+  const run = (b: any[], m: any[], t: any[], choices = {}) => mergeRecord({ comments: b }, { comments: m }, { comments: t }, choices)
+  const texts = (r: any) => r.changes.comments?.map((x: any) => (x.removed ? `-${x._id}` : x.text))
+
+  it('keeps additions, edits and removals of both sides apart', () => {
+    const r = run(
+      [c(1, 'one'), c(2, 'two'), c(3, 'three')],
+      [c(2, 'two, edited'), c(3, 'three'), written(6, 'mine'), { _id: 'c1', removed: true }],
+      [c(1, 'one'), c(2, 'two'), c(5, 'theirs')], // a teammate removed c3
+    )
+    expect(r.conflicts).toEqual([])
+    expect(texts(r)).toEqual(['two, edited', 'theirs', 'mine', '-c1'])
+  })
+
+  it('handles issue comments, which are saved without ids', () => {
+    const r = run([c(1, 'one'), c(2, 'two')], [written(2, 'two'), written(6, 'mine')], [c(1, 'one', { _id: 'x1' }), c(2, 'two', { _id: 'x2' }), c(5, 'theirs')])
+    expect(r.conflicts).toEqual([])
+    expect(texts(r)).toEqual(['two', 'theirs', 'mine'])
+  })
+
+  it('has nothing to send when the comment already arrived', () => {
+    expect(run([], [written(6, 'mine')], [c(6, 'mine')])).toEqual({ changes: {}, conflicts: [] })
+  })
+
+  it('asks when a comment edited here was removed or edited there', () => {
+    const [b, m] = [[c(1, 'one')], [c(1, 'one, edited')]]
+    const [gone] = run(b, m, []).conflicts
+    expect(gone).toMatchObject({ mine: 'one, edited', theirs: undefined })
+    const kept = run(b, m, [], { [gone.path]: { pick: 'mine', seen: gone.seen } })
+    expect(kept.changes.comments).toEqual([written(1, 'one, edited')]) // no old id: it is posted again
+    expect(run(b, m, [], { [gone.path]: { pick: 'theirs', seen: gone.seen } }).changes).toEqual({})
+    expect(run(b, m, [c(1, 'other')]).conflicts[0]).toMatchObject({ mine: 'one, edited', theirs: 'other' })
+  })
+
+  it('asks before removing a comment that was edited meanwhile', () => {
+    const args: [any[], any[], any[]] = [[c(1, 'one')], [{ _id: 'c1', removed: true }], [c(1, 'one, edited')]]
+    const [q1] = run(...args).conflicts
+    expect(q1).toMatchObject({ mine: undefined, theirs: 'one, edited' })
+    expect(texts(run(...args, { [q1.path]: { pick: 'mine', seen: q1.seen } }))).toEqual(['-c1'])
+  })
+})

@@ -12,6 +12,12 @@ export function baseOf(record: any): any {
   return base
 }
 
+/** A newer comment list replaces the queued one, but not the removals named in it. */
+function keepRemovals(before: any[], next: any[]): any[] {
+  const named = new Set(next.filter((c) => c?.removed).map((c) => String(c._id)))
+  return [...next, ...before.filter((c) => c?.removed && !named.has(String(c._id)))]
+}
+
 export type { OutboxOp }
 
 export const outbox = {
@@ -44,7 +50,9 @@ export const outbox = {
     if (w.op === 'update') {
       const target = creates[0] || updates[0]
       if (target) {
+        const before = target.payload?.comments
         target.payload = toPlain({ ...(target.payload || {}), ...(w.payload || {}) })
+        if (Array.isArray(before) && Array.isArray(w.payload?.comments)) target.payload.comments = keepRemovals(before, target.payload.comments)
         // A new edit: ask the server again instead of showing the old answer.
         delete target.error
         await db.outbox.put(target)

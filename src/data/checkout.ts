@@ -191,7 +191,7 @@ export interface CheckInReport {
   photosFailed?: number
 }
 
-type Outcome = { merged?: boolean; review?: OpReview }
+type Outcome = { merged?: boolean; review?: OpReview; next?: OutboxOp }
 
 const isGone = (e: any) => e?.response?.status === 404
 
@@ -221,19 +221,47 @@ async function mergeAndSend(op: OutboxOp, repo: any): Promise<Outcome> {
   throw busy
 }
 
+// New records go first, in the order they can refer to each other, so that edits
+// linking to them (coalesced into an older queue entry) find them on the server.
+const CREATE_ORDER = ['equipment', 'activity', 'action', 'issue']
+function inSendOrder(ops: OutboxOp[]): OutboxOp[] {
+  const rank = (op: OutboxOp) => (op.op === 'create' ? CREATE_ORDER.indexOf(op.entity) : CREATE_ORDER.length)
+  return [...ops].sort((a, b) => rank(a) - rank(b) || (a.id ?? 0) - (b.id ?? 0))
+}
+
+// Creating a record ignores its comments and linked issues, and the issues may
+// not exist yet. They are sent afterwards, as an edit of the new record.
+function splitCreate(op: OutboxOp): { record: any; next?: OutboxOp } {
+  if (op.entity === 'issue') return { record: op.payload }
+  const { comments, issues, ...record } = op.payload || {}
+  const late = Object.fromEntries(Object.entries({ comments, issues }).filter(([, v]) => Array.isArray(v) && v.length))
+  if (!Object.keys(late).length) return { record }
+  return {
+    record,
+    next: {
+      id: op.id, entity: op.entity, op: 'update', entityId: op.entityId, projectId: op.projectId, createdAt: op.createdAt,
+      payload: late, base: { ...record, comments: [], issues: [] },
+    },
+  }
+}
+
 async function replayOp(op: OutboxOp, repos: CheckInRepos): Promise<Outcome> {
   const repo = repoFor(op.entity, repos)
 
   if (op.op === 'create') {
+    const { record, next } = splitCreate(op)
     if (op.attempted) {
       // The earlier attempt may have landed, before later edits were added.
       const theirs = await fetchCurrent(repo, op.entityId)
-      if (theirs) return mergeAndSend(op, repo)
+      if (theirs) {
+        const outcome = await mergeAndSend({ ...op, payload: record }, repo)
+        return outcome.review ? outcome : { ...outcome, next }
+      }
     }
-    Object.assign(op, { attempted: true, base: op.payload })
+    Object.assign(op, { attempted: true, base: record })
     await outbox.save(op)
-    await repo.create(op.payload)
-    return {}
+    await repo.create(record)
+    return { next }
   }
 
   if (op.op === 'delete') {
@@ -249,7 +277,7 @@ async function replayOp(op: OutboxOp, repos: CheckInRepos): Promise<Outcome> {
   }
 
   // Actions have no version check on the server, so always compare those.
-  if (op.entity === 'action' || op.choices || op.review) return mergeAndSend(op, repo)
+  if (op.entity === 'action' || typeof op.expectedVersion !== 'number' || op.choices || op.review) return mergeAndSend(op, repo)
   try {
     const res = await repo.update(op.entityId, op.payload, { expectedVersion: op.expectedVersion })
     return res?.conflict ? await mergeAndSend(op, repo) : {}
@@ -263,7 +291,7 @@ const PHOTO_REPOS: Record<string, keyof CheckInRepos> = { issue: 'issues', activ
 
 export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promise<CheckInReport> {
   const repos = opts.repos || defaultRepos
-  const ops = await outbox.all()
+  const ops = inSendOrder(await outbox.all())
   const report: CheckInReport = { applied: 0, merged: 0, review: 0, failed: [], remaining: 0, aborted: false }
 
   // Force every replayed op onto the network (never the local fallback) for the
@@ -276,6 +304,11 @@ export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promi
         if (outcome.review) {
           await outbox.save({ ...op, review: outcome.review, error: undefined })
           report.review++
+          continue
+        }
+        if (outcome.next) {
+          await outbox.save(outcome.next)
+          ops.push(outcome.next)
           continue
         }
         await outbox.remove(op.id!)
