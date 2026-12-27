@@ -3427,7 +3427,7 @@ async function ensureReportData() {
     // Mark what we can as loaded based on current form data.
     photosLoaded.value = Array.isArray((form as any).photos)
     attachmentsLoaded.value = Array.isArray((form as any).attachments)
-    commentsLoaded.value = Array.isArray((form as any).comments)
+    if (Array.isArray((store.current as any)?.comments)) commentsLoaded.value = true
   } catch (e) { /* best effort */ }
   // If photos are enabled in the report, ensure store.current carries the
   // full photo data. Light/list fetches strip photo `.data` to keep payloads
@@ -3490,7 +3490,7 @@ watch(() => currentTab.value, async (tab) => {
     try { await issuesStore.fetchIssues(pid); issuesLoaded.value = true } catch (e) { /* ignore */ }
   }
   if (tab === 'Comments' && !commentsLoaded.value) {
-    try { const a = await resolveActivity({ includePhotos: false }); form.comments = (a as any)?.comments || []; commentsLoaded.value = true } catch (e) { /* ignore */ }
+    await loadComments()
   }
   if (tab === 'Attachments' && !attachmentsLoaded.value) {
     try { const a = await resolveActivity({ includePhotos: false }); form.attachments = (a as any)?.attachments || []; attachmentsLoaded.value = true } catch (e) { /* ignore */ }
@@ -3552,6 +3552,8 @@ async function save() {
   }
   const payload: any = { ...form, startDate: new Date(form.startDate).toISOString(), endDate: new Date(form.endDate).toISOString() }
   payload.oprItemIds = normalizeOprItemIds((payload as any).oprItemIds)
+  // Comments are saved on their own as they are added, edited or removed.
+  delete payload.comments
   // Ensure projectId is always present (fallback to current project if needed)
   payload.projectId = String(form.projectId || projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || '')
   // Persist report settings into activity.settings.report on every activity save.
@@ -4078,6 +4080,32 @@ const tabLeft = computed(() => (activeIndex.value * 100) / tabs.length)
 const tabWidth = computed(() => 100 / tabs.length)
 
 // Comments helpers
+
+// Leaving a comment out of the list doesn't delete it (this copy may be old), so
+// removed ones are named. They are repeated on every save because edits queued
+// offline replace each other.
+const removedCommentIds = new Set<string>()
+function showComments(list: any) {
+  const all = Array.isArray(list) ? list : []
+  for (const c of all) if (c?.removed) removedCommentIds.add(String(c._id))
+  form.comments = all.filter((c: any) => !c?.removed)
+  commentsLoaded.value = true
+}
+async function loadComments() {
+  // The copy loaded with the page leaves comments out.
+  const cur: any = store.current
+  const loaded = cur && String(cur.id || cur._id) === String(id.value) && Array.isArray(cur.comments)
+  try {
+    showComments((loaded ? cur : await store.fetchActivity(String(id.value)))?.comments)
+  } catch (e: any) {
+    ui.showError(e?.response?.data?.error || e?.message || 'Failed to load comments')
+  }
+}
+async function saveComments(aid: string, next: any[]) {
+  const removed = [...removedCommentIds].map((_id) => ({ _id, removed: true }))
+  const saved: any = await store.updateActivity(aid, { comments: [...next, ...removed] } as any)
+  showComments(saved?.comments || next)
+}
 async function onAddComment(text: string) {
   const t = (text || '').trim()
   if (!t) return
@@ -4087,8 +4115,7 @@ async function onAddComment(text: string) {
   const avatar = auth.user?.avatar || auth.user?.contact?.avatar || ''
   const next = [ ...(form.comments || []), { userId: auth.user?._id || auth.user?.id, name, avatar, text: t, createdAt: new Date().toISOString() } ]
   try {
-    await store.updateActivity(String(aid), { comments: next })
-    form.comments = next
+    await saveComments(String(aid), next)
     ui.showSuccess('Comment added')
   } catch (e:any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to add comment')
@@ -4148,8 +4175,7 @@ async function onEditComment(comment: any, index?: number, nextText?: string) {
   if (idx < 0) return
   next[idx] = { ...(next[idx] || {}), text: t }
   try {
-    await store.updateActivity(String(aid), { comments: next })
-    form.comments = next
+    await saveComments(String(aid), next)
     ui.showSuccess('Comment updated')
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to update comment')
@@ -4164,12 +4190,13 @@ async function onDeleteComment(comment: any, index?: number) {
   let idx = typeof index === 'number' ? index : next.findIndex((c: any) => c === comment || (c.createdAt === comment?.createdAt && c.text === comment?.text))
   if (idx < 0) idx = next.length - 1
   if (idx < 0) return
-  next.splice(idx, 1)
+  const [gone] = next.splice(idx, 1)
+  if (gone?._id) removedCommentIds.add(String(gone._id))
   try {
-    await store.updateActivity(String(aid), { comments: next })
-    form.comments = next
+    await saveComments(String(aid), next)
     ui.showSuccess('Comment removed')
   } catch (e:any) {
+    if (gone?._id) removedCommentIds.delete(String(gone._id))
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to remove comment')
     throw e
   }
