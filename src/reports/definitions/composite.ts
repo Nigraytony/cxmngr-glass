@@ -9,7 +9,7 @@ import { drawToc, estimateTocPages, type TocEntry } from '../core/toc'
 import { dateStamp, deliverPdf, deliverPdfBytes, openDeliveryWindow, reportFileName } from '../core/deliver'
 import { normalizePdfText, splitText } from '../core/text'
 import { SANS, setColor } from '../core/tokens'
-import { drawCharts } from '../core/charts'
+import { drawCharts, firstRowHeight } from '../core/charts'
 import { withReportTheme } from '../core/themes'
 import { cellValue, columnsForKeys, defaultColumnKeys, ENTITY_COLUMNS, ENTITY_LABELS } from '../data/columns'
 import { fetchEntityRows, type ComposerEntity, type EntityRowsResult } from '../data/fetchRows'
@@ -40,6 +40,8 @@ export type ComposerBlock = {
   folderPath?: string
   // analytics
   charts?: string[]
+  /** Picked chart types by chart key; the chart's own default when missing. */
+  chartTypes?: Record<string, string>
   // records: individual reports, with the parts to include
   recordIds?: string[]
   sections?: Record<string, boolean>
@@ -505,11 +507,11 @@ async function renderComposite(opts: GenerateCompositeOptions, dlWin: Window | n
     }
     if (b.type === 'analytics' && b.entity) {
       const data = cache.get(String(b.entity)) || { rows: [], ctx: {} }
-      rd.ensureSpace(40)
+      const charts = data.failed ? [] : buildCharts(b.entity as AnalyticsEntity, b.charts || [], data, progress, b.chartTypes)
+      rd.ensureSpace(14 + firstRowHeight(rd, charts))
       pushTocEntry(b)
       blockTitle(rd, analyticsTitle(b))
       if (data.failed) { drawLoadFailure(rd); continue }
-      const charts = buildCharts(b.entity as AnalyticsEntity, b.charts || [], data, progress)
       if (charts.length) drawCharts(rd, charts)
       else note(rd, 'No charts selected.')
       continue

@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { ANALYTICS_CHARTS, ANALYTICS_ENTITIES, buildCharts } from './analytics'
+import { ANALYTICS_CHARTS, ANALYTICS_ENTITIES, buildCharts, CHART_TYPE_LABELS } from './analytics'
+import { drawCharts } from '../core/charts'
+import { ReportDoc } from '../core/frame'
 import { rollUpTasks } from './tasks'
 
-const chart = (entity: any, key: string, rows: any[], progress?: any) => buildCharts(entity, [key], { rows, ctx: {} }, progress)[0] as any
+const chart = (entity: any, key: string, rows: any[], progress?: any, type = '') => buildCharts(entity, [key], { rows, ctx: {} }, progress, { [key]: type })[0] as any
 
 describe('report analytics', () => {
   it('groups rows, largest first, and names the unset ones', () => {
     const rows = [{ status: 'Open' }, { status: 'open' }, { status: 'Closed' }, {}, {}, {}]
-    expect(chart('issues', 'status', rows).bars).toEqual([{ label: 'Not set', value: 3 }, { label: 'Open', value: 2 }, { label: 'Closed', value: 1 }])
+    expect(chart('issues', 'status', rows, undefined, 'bar').bars).toEqual([{ label: 'Not set', value: 3 }, { label: 'Open', value: 2 }, { label: 'Closed', value: 1 }])
   })
 
   it('says so when it shows only the largest', () => {
@@ -17,8 +19,8 @@ describe('report analytics', () => {
   })
 
   it('keeps months in order, without moving a date to the day before', () => {
-    const c = chart('activities', 'month', [{ startDate: '2026-11-01T00:00:00.000Z' }, { startDate: '2026-02-03' }, { startDate: null }])
-    expect(c.bars).toEqual([{ label: 'Feb 2026', value: 1 }, { label: 'Nov 2026', value: 1 }])
+    const c = chart('activities', 'month', [{ startDate: '2026-04-01T00:00:00.000Z' }, { startDate: '2026-02-03' }, { startDate: null }])
+    expect(c.bars).toEqual([{ label: 'Feb 2026', value: 1 }, { label: 'Mar 2026', value: 0 }, { label: 'Apr 2026', value: 1 }])
   })
 
   it('splits functional tests by result, and reports progress that could not be loaded', () => {
@@ -26,7 +28,40 @@ describe('report analytics', () => {
     const c = chart('equipment', 'fptResults', [], p)
     expect(c.headline).toBe('60% of 10 functional tests performed')
     expect(c.parts.map((x: any) => x.value)).toEqual([4, 1, 1, 4])
-    expect(chart('equipment', 'fptResults', [], null)).toEqual({ kind: 'failed', title: 'Functional test results' })
+    expect(chart('equipment', 'fptResults', [], null)).toEqual({ type: 'failed', title: 'Functional test results' })
+  })
+
+  it('groups the smallest slices as others, and keeps the total', () => {
+    const rows = Array.from({ length: 8 }, (_, i) => Array.from({ length: i + 1 }, () => ({ status: `S${i}` }))).flat()
+    const c = chart('issues', 'status', rows)
+    expect(c.type).toBe('donut')
+    expect(c.parts.map((p: any) => [p.label, p.value])).toEqual([['S7', 8], ['S6', 7], ['S5', 6], ['S4', 5], ['S3', 4], ['3 others', 6]])
+    expect(chart('issues', 'status', rows, undefined, 'segments').headline).toBe('36 in total')
+  })
+
+  it('uses a picked type only where it suits the data', () => {
+    expect(chart('issues', 'system', [{ system: 'A' }], undefined, 'column').type).toBe('column')
+    expect(chart('activities', 'month', [{ startDate: '2026-02-03' }], undefined, 'line').type).toBe('column')
+    expect(chart('equipment', 'openIssues', [{ tag: 'A', openIssuesCount: 1 }], undefined, 'donut').type).toBe('bar')
+  })
+
+  it('lists priorities from high to low', () => {
+    const c = chart('issues', 'priority', ['Low', 'Low', 'Medium', 'High'].map((priority) => ({ priority })))
+    expect(c.parts.map((p: any) => p.label)).toEqual(['High', 'Medium', 'Low'])
+  })
+
+  it('draws every chart in every type it offers', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({ status: `Status number ${i % 9}`, type: 'T', priority: 'High', system: `A long system name, number ${i % 12}`, tag: `E${i}`, name: `Visit ${i}`, location: 'L', openIssuesCount: i, issuesCount: i, checklistsCount: 1, fptCount: 2, percentComplete: i * 3, startDate: `2025-${String((i % 12) + 1).padStart(2, '0')}-10`, dateFound: '2026-01-02', end: '2026-01-02' }))
+    const progress = { checklistProgress: { totalQuestions: 9, answeredQuestions: 4 }, fptProgress: { totalTests: 4, doneTests: 2, passTests: 1, failTests: 1 } }
+    const rd = await ReportDoc.create({ title: 'T' } as any)
+    for (const e of ANALYTICS_ENTITIES) {
+      for (const type of Object.keys(CHART_TYPE_LABELS)) {
+        for (const data of [rows, rows.slice(0, 1), []]) {
+          drawCharts(rd, buildCharts(e, ANALYTICS_CHARTS[e].map((c) => c.key), { rows: data, ctx: {} }, progress, Object.fromEntries(ANALYTICS_CHARTS[e].map((c) => [c.key, type]))))
+        }
+      }
+    }
+    expect(rd.output().byteLength).toBeGreaterThan(1000)
   })
 
   it('draws every chart from an empty project', () => {

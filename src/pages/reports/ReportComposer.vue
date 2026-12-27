@@ -398,7 +398,7 @@
             class="space-y-3"
           >
             <p class="text-xs text-white/60">
-              Charts drawn from the project's current data when you generate the report.
+              Charts drawn from the project's current data when you generate the report. Pick a type for each one, from those that suit its data.
             </p>
             <select
               v-model="selectedBlock.entity"
@@ -426,20 +426,37 @@
                 Charts
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                <label
+                <div
                   v-for="c in ANALYTICS_CHARTS[selectedBlock.entity as AnalyticsEntity]"
                   :key="c.key"
-                  class="inline-flex items-center gap-2 text-sm text-white/85 cursor-pointer"
+                  class="flex items-center justify-between gap-2 min-h-[2rem] pr-2"
                 >
-                  <input
-                    v-model="selectedBlock.charts"
-                    type="checkbox"
-                    :value="c.key"
-                    class="accent-emerald-400"
-                    @change="markDirty"
+                  <label class="inline-flex items-center gap-2 min-w-0 text-sm text-white/85 cursor-pointer">
+                    <input
+                      v-model="selectedBlock.charts"
+                      type="checkbox"
+                      :value="c.key"
+                      class="accent-emerald-400 shrink-0"
+                      @change="markDirty"
+                    >
+                    <span>{{ c.label }}</span>
+                  </label>
+                  <select
+                    v-if="selectedBlock.charts?.includes(c.key)"
+                    :value="chartType(c, selectedBlock.chartTypes?.[c.key])"
+                    :aria-label="`Chart type for ${c.label}`"
+                    class="shrink-0 w-36 px-2 py-1 rounded-md bg-white/10 border border-white/15 text-white/90 text-xs"
+                    @change="setChartType(c.key, ($event.target as HTMLSelectElement).value)"
                   >
-                  <span>{{ c.label }}</span>
-                </label>
+                    <option
+                      v-for="t in c.types"
+                      :key="t"
+                      :value="t"
+                    >
+                      {{ CHART_TYPE_LABELS[t] }}
+                    </option>
+                  </select>
+                </div>
               </div>
             </div>
           </div>
@@ -617,7 +634,7 @@ import { useProjectStore } from '../../stores/project'
 import { useUiStore } from '../../stores/ui'
 import http from '../../utils/http'
 import { ENTITY_COLUMNS, ENTITY_LABELS } from '../../reports/data/columns'
-import { ANALYTICS_CHARTS, ANALYTICS_ENTITIES, defaultCharts, type AnalyticsEntity } from '../../reports/data/analytics'
+import { ANALYTICS_CHARTS, ANALYTICS_ENTITIES, CHART_TYPE_LABELS, chartType, defaultCharts, type AnalyticsEntity } from '../../reports/data/analytics'
 import { REPORT_THEMES } from '../../reports/core/themes'
 import { defaultRecordSections, HAS_PHOTO_LIMIT, RECORD_ENTITIES, RECORD_SECTIONS, RECORD_TITLES, type RecordEntity } from '../../reports/definitions/records'
 import RecordPicker from '../../components/reports/RecordPicker.vue'
@@ -771,11 +788,18 @@ function onDrop(idx: number) {
   markDirty()
 }
 
+function setChartType(key: string, type: string) {
+  const b = selectedBlock.value
+  if (!b) return
+  b.chartTypes = { ...b.chartTypes, [key]: type }
+  markDirty()
+}
+
 function onEntityChange() {
   const b = selectedBlock.value
   if (!b) return
   if (b.type === 'table') { b.columns = []; b.sortBy = '' }
-  if (b.type === 'analytics') b.charts = defaultCharts(b.entity as AnalyticsEntity)
+  if (b.type === 'analytics') { b.charts = defaultCharts(b.entity as AnalyticsEntity); b.chartTypes = {} }
   if (b.type === 'records') { b.recordIds = []; b.sections = defaultRecordSections(b.entity as RecordEntity) }
   if (b.type === 'summary') {
     const defs = entityColumns(b.entity)
