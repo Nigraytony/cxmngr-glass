@@ -6,7 +6,7 @@
           Photos
         </div>
         <div class="text-white/60 text-xs truncate">
-          Stored in project documents: Photos / {{ entityType }} / {{ safeEntityId || '—' }} • Max {{ maxCount }} • Max {{ Math.round(maxBytes / 1024) }}KB each
+          Stored in project documents: Photos / {{ entityType }} • Max {{ maxCount }} • Max {{ Math.round(maxBytes / 1024) }}KB each
         </div>
       </div>
 

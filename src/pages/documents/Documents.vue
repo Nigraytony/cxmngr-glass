@@ -64,7 +64,7 @@
           </div>
 
           <div class="min-w-[220px] text-white/60 text-xs truncate">
-            <span v-if="selectedFolder">Folder: {{ selectedFolder.path || selectedFolder.name }}</span>
+            <span v-if="selectedFolder">Folder: {{ selectedFolder.labelPath || selectedFolder.name }}</span>
             <span v-else>Select a folder to upload files</span>
           </div>
         </div>
@@ -274,7 +274,7 @@
               </div>
               <div class="text-white/60 text-xs truncate">
                 <span v-if="qTrimmed">Search results across all folders</span>
-                <span v-else-if="selectedFolder">{{ selectedFolder.path || selectedFolder.name }}</span>
+                <span v-else-if="selectedFolder">{{ selectedFolder.labelPath || selectedFolder.name }}</span>
                 <span v-else>Select a folder to view files</span>
               </div>
             </div>
@@ -340,7 +340,7 @@
                     <td class="px-3 py-2">
                       <div
                         class="flex items-center gap-2 min-w-0"
-                        :title="`${f.folderPath && qTrimmed ? `${f.folderPath} • ` : ''}${prettyType(f.contentType)} • Uploaded: ${formatDate(f.createdAt)} • Updated: ${formatDate(f.updatedAt)}`"
+                        :title="`${f.folderLabel && qTrimmed ? `${f.folderLabel} • ` : ''}${prettyType(f.contentType)} • Uploaded: ${formatDate(f.createdAt)} • Updated: ${formatDate(f.updatedAt)}`"
                       >
                         <span
                           class="text-white/70"
@@ -527,7 +527,7 @@
               :key="opt.id"
               :value="opt.id"
             >
-              {{ opt.path || opt.name }}
+              {{ opt.labelPath }}
             </option>
           </select>
         </div>
@@ -589,7 +589,7 @@
               :key="opt.id"
               :value="opt.id"
             >
-              {{ opt.path || opt.name }}
+              {{ opt.labelPath }}
             </option>
           </select>
         </div>
@@ -750,8 +750,8 @@ const folderChildren = computed(() => {
   if (!needle) return base
 
   function matches(node: any) {
-    const name = String(node?.name || '').toLowerCase()
-    const path = String(node?.path || '').toLowerCase()
+    const name = String(node?.label || node?.name || '').toLowerCase()
+    const path = String(node?.labelPath || node?.path || '').toLowerCase()
     return name.includes(needle) || path.includes(needle)
   }
 
@@ -1151,7 +1151,7 @@ async function saveFolderModal() {
 
 async function deleteFolder(node: DocFolderNode) {
   if (!projectId.value || !node.id) return
-  const ok = await confirm({ title: 'Delete folder?', message: `Delete "${node.name}"?`, confirmText: 'Delete', variant: 'danger' })
+  const ok = await confirm({ title: 'Delete folder?', message: `Delete "${node.label || node.name}"?`, confirmText: 'Delete', variant: 'danger' })
   if (!ok) return
   try {
     await documents.deleteFolder(projectId.value, String(node.id))
@@ -1163,7 +1163,7 @@ async function deleteFolder(node: DocFolderNode) {
     if (e?.response?.status === 409 && code === 'FOLDER_NOT_EMPTY') {
       const ok2 = await confirm({
         title: 'Folder not empty',
-        message: `“${node.name}” contains subfolders and/or files. Delete everything inside it?`,
+        message: `“${node.label || node.name}” contains subfolders and/or files. Delete everything inside it?`,
         confirmText: 'Delete recursively',
         variant: 'danger',
       })

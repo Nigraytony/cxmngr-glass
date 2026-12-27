@@ -6,6 +6,11 @@ export type DocFolderNode = {
   id: string | null
   name: string
   path?: string
+  /** Readable name and path; `name` is the record id for a record's own folder. */
+  label?: string
+  labelPath?: string
+  /** Holds one record's photos or attachments, which are found by its name. */
+  isRecord?: boolean
   parentId?: string | null
   children?: DocFolderNode[]
 }
@@ -14,6 +19,7 @@ export type DocFile = {
   id: string
   folderId?: string
   folderPath?: string
+  folderLabel?: string
   originalName: string
   contentType: string
   sizeBytes: number
@@ -39,7 +45,7 @@ export const useDocumentsStore = defineStore('documents', () => {
   const loadingSearch = ref(false)
 
   const flatFolders = computed(() => {
-    const out: Array<{ id: string; name: string; path: string; parentId: string | null }> = []
+    const out: Array<{ id: string; name: string; path: string; labelPath: string; parentId: string | null }> = []
     function walk(node?: DocFolderNode) {
       if (!node) return
       const kids = Array.isArray(node.children) ? node.children : []
@@ -49,6 +55,7 @@ export const useDocumentsStore = defineStore('documents', () => {
             id: String(c.id),
             name: asString(c.name),
             path: asString(c.path),
+            labelPath: asString(c.labelPath || c.path || c.name),
             parentId: c.parentId ? String(c.parentId) : null,
           })
         }

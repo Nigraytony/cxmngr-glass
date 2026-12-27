@@ -2,6 +2,7 @@
 // column chooser. One definition per entity, shared by every output format.
 import { formatDateOnly } from '../core/dates'
 import { htmlToText } from '../core/text'
+import { money } from './tasks'
 
 export interface ColumnDef {
   key: string
@@ -101,6 +102,26 @@ export const ACTIVITY_COLUMNS: ColumnDef[] = [
   { key: 'updatedAt', label: 'Updated', weight: 0.7, enabled: false, accessor: r => dateCell(r?.updatedAt) },
 ]
 
+export const taskAssignee = (r: any, ctx?: Record<string, any>): string => {
+  const id = String(r?.assignee?._id || r?.assignee || '')
+  return id ? String(ctx?.peopleById?.[id] || '') : ''
+}
+
+export const TASK_COLUMNS: ColumnDef[] = [
+  { key: 'wbs', label: 'WBS', weight: 0.6 },
+  { key: 'name', label: 'Task', weight: 2.2 },
+  { key: 'status', label: 'Status', weight: 0.9 },
+  { key: 'percentComplete', label: 'Complete', weight: 0.8, accessor: r => (r?.percentComplete == null ? '' : `${r.percentComplete}%`) },
+  { key: 'start', label: 'Start', weight: 0.8, accessor: r => formatDateOnly(r?.start) },
+  { key: 'end', label: 'Finish', weight: 0.8, accessor: r => formatDateOnly(r?.end) },
+  { key: 'duration', label: 'Duration', weight: 0.7, enabled: false },
+  { key: 'assignee', label: 'Assignee', accessor: taskAssignee },
+  { key: 'totalCost', label: 'Cost', weight: 0.8, enabled: false, accessor: r => money(r?.totalCost) },
+  { key: 'description', label: 'Description', weight: 2, enabled: false, accessor: r => htmlToText(r?.description) },
+  { key: 'notes', label: 'Notes', weight: 2, enabled: false, accessor: r => htmlToText(r?.notes) },
+  { key: 'tags', label: 'Tags', enabled: false },
+]
+
 export const SPACE_COLUMNS: ColumnDef[] = [
   { key: 'tag', label: 'Tag', weight: 0.8 },
   { key: 'title', label: 'Title', weight: 1.6 },
@@ -168,6 +189,7 @@ export const ENTITY_COLUMNS: Record<string, ColumnDef[]> = {
   issues: ISSUE_COLUMNS,
   equipment: EQUIPMENT_COLUMNS,
   activities: ACTIVITY_COLUMNS,
+  tasks: TASK_COLUMNS,
   spaces: SPACE_COLUMNS,
   systems: SYSTEM_COLUMNS,
   oprItems: OPR_ITEM_COLUMNS,
@@ -178,6 +200,7 @@ export const ENTITY_LABELS: Record<string, string> = {
   issues: 'Issues',
   equipment: 'Equipment',
   activities: 'Activities',
+  tasks: 'Tasks',
   spaces: 'Spaces',
   systems: 'Systems',
   oprItems: 'OPR Items',

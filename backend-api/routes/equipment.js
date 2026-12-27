@@ -841,13 +841,13 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
         {
           $group: {
             _id: null,
-            totalQuestions: { $sum: { $cond: [{ $ne: ['$question', null] }, 1, 0] } },
+            totalQuestions: { $sum: { $cond: [{ $gt: ['$question', null] }, 1, 0] } },
             answeredQuestions: {
               $sum: {
                 $cond: [
                   {
                     $and: [
-                      { $ne: ['$question', null] },
+                      { $gt: ['$question', null] },
                       {
                         $or: [
                           { $eq: ['$question.done', true] },
@@ -882,13 +882,13 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
         {
           $group: {
             _id: null,
-            totalTests: { $sum: { $cond: [{ $ne: ['$functionalTests', null] }, 1, 0] } },
+            totalTests: { $sum: { $cond: [{ $gt: ['$functionalTests', null] }, 1, 0] } },
             doneTests: {
               $sum: {
                 $cond: [
                   {
                     $and: [
-                      { $ne: ['$functionalTests', null] },
+                      { $gt: ['$functionalTests', null] },
                       {
                         $or: [
                           { $eq: ['$functionalTests.pass', true] },

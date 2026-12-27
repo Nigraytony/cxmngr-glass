@@ -3,12 +3,15 @@
 // maps its column accessors need. Server-paginated endpoints are paged
 // through (cap 5000 rows); array-shaped endpoints are taken as-is.
 import http from '../../utils/http'
+import { useProjectStore } from '../../stores/project'
+import { useUiStore } from '../../stores/ui'
+import { rollUpTasks } from './tasks'
 
 export type ComposerEntity =
-  | 'issues' | 'equipment' | 'activities' | 'spaces' | 'systems' | 'oprItems' | 'templates'
+  | 'issues' | 'equipment' | 'activities' | 'tasks' | 'spaces' | 'systems' | 'oprItems' | 'templates'
 
 export const COMPOSER_ENTITIES: ComposerEntity[] = [
-  'issues', 'equipment', 'activities', 'spaces', 'systems', 'oprItems', 'templates',
+  'issues', 'equipment', 'activities', 'tasks', 'spaces', 'systems', 'oprItems', 'templates',
 ]
 
 async function pageThrough(url: string, baseParams: Record<string, any>): Promise<any[]> {
@@ -22,6 +25,17 @@ async function pageThrough(url: string, baseParams: Record<string, any>): Promis
     if (!items.length || (total && out.length >= total) || items.length < perPage) break
     // An array response means the endpoint ignored pagination — one call has everything.
     if (Array.isArray(data)) break
+  }
+  return out
+}
+
+async function allTasks(projectId: string): Promise<any[]> {
+  const out: any[] = []
+  for (let page = 0; page < 10; page++) {
+    const { data } = await http.get('/api/tasks', { params: { projectId, limit: 1000, skip: out.length } })
+    const items = Array.isArray(data?.tasks) ? data.tasks : []
+    out.push(...items)
+    if (!items.length || out.length >= Number(data?.total || 0)) break
   }
   return out
 }
@@ -44,6 +58,15 @@ export async function fetchEntityRows(entity: ComposerEntity, projectId: string)
       return { rows: await pageThrough('/api/equipment', { projectId: pid, includeDetails: 1 }), ctx: {} }
     case 'activities':
       return { rows: await pageThrough('/api/activities', { projectId: pid }), ctx: {} }
+    case 'tasks': {
+      const team: any[] = (useProjectStore().currentProject as any)?.team || []
+      const peopleById = Object.fromEntries(team.map((m) => [
+        String(m?._id || m?.id || ''),
+        [m?.firstName, m?.lastName].filter(Boolean).join(' ') || String(m?.email || ''),
+      ]))
+      const billRate = Number((useUiStore() as any).tasksBillRate) || 0
+      return { rows: rollUpTasks(await allTasks(pid), billRate), ctx: { peopleById } }
+    }
     case 'spaces': {
       const rows = await pageThrough('/api/spaces', { projectId: pid })
       const spacesById: Record<string, any> = {}

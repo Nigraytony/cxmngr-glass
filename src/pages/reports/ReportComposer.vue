@@ -78,8 +78,39 @@
         :disabled="working || !blocks.length"
         @click="generatePdf"
       >
-        {{ working ? 'Generating…' : 'Generate PDF' }}
+        {{ working ? (progress || 'Generating…') : 'Generate PDF' }}
       </button>
+      <div
+        class="w-full flex flex-wrap items-center gap-2"
+        role="radiogroup"
+        aria-label="Report theme"
+      >
+        <span class="text-xs uppercase tracking-wide text-white/50">Theme</span>
+        <button
+          v-for="t in REPORT_THEMES"
+          :key="t.key"
+          type="button"
+          role="radio"
+          :aria-checked="theme === t.key"
+          :class="[
+            'px-2 py-1 rounded-md border text-xs flex items-center gap-1.5',
+            theme === t.key ? 'bg-white/20 border-white/40 text-white' : 'bg-transparent border-white/10 text-white/70 hover:bg-white/10',
+          ]"
+          @click="theme = t.key; markDirty()"
+        >
+          <span class="inline-flex rounded overflow-hidden border border-white/30">
+            <span
+              class="w-3 h-3"
+              :style="{ background: t.accent }"
+            />
+            <span
+              class="w-3 h-3"
+              :style="{ background: t.brand }"
+            />
+          </span>
+          {{ t.label }}
+        </button>
+      </div>
     </div>
 
     <div
@@ -279,7 +310,7 @@
             v-else-if="selectedBlock.type === 'toc'"
             class="text-white/60 text-sm"
           >
-            Lists every heading, table, summary and documents block with its page number — numbers account for merged document pages. Typically placed right after the cover.
+            Lists every section with its page number, including each individual report. Merged document pages are counted. Typically placed right after the cover.
           </div>
 
           <!-- Summary -->
@@ -359,6 +390,132 @@
               class="w-full px-3 py-2 rounded-md bg-white/10 border border-white/15 text-white text-sm"
               @input="markDirty"
             >
+          </div>
+
+          <!-- Analytics -->
+          <div
+            v-else-if="selectedBlock.type === 'analytics'"
+            class="space-y-3"
+          >
+            <p class="text-xs text-white/60">
+              Charts drawn from the project's current data when you generate the report.
+            </p>
+            <select
+              v-model="selectedBlock.entity"
+              aria-label="Analytics for"
+              class="px-2 py-2 rounded-md bg-white/10 border border-white/15 text-white/90 text-sm"
+              @change="onEntityChange"
+            >
+              <option
+                v-for="e in ANALYTICS_ENTITIES"
+                :key="e"
+                :value="e"
+              >
+                {{ ENTITY_LABELS[e] }}
+              </option>
+            </select>
+            <input
+              v-model="selectedBlock.title"
+              type="text"
+              :placeholder="`Block title (optional — defaults to '${ENTITY_LABELS[String(selectedBlock.entity)]} Analytics')`"
+              class="w-full px-3 py-2 rounded-md bg-white/10 border border-white/15 text-white text-sm"
+              @input="markDirty"
+            >
+            <div>
+              <div class="text-white/70 text-sm mb-1.5">
+                Charts
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <label
+                  v-for="c in ANALYTICS_CHARTS[selectedBlock.entity as AnalyticsEntity]"
+                  :key="c.key"
+                  class="inline-flex items-center gap-2 text-sm text-white/85 cursor-pointer"
+                >
+                  <input
+                    v-model="selectedBlock.charts"
+                    type="checkbox"
+                    :value="c.key"
+                    class="accent-emerald-400"
+                    @change="markDirty"
+                  >
+                  <span>{{ c.label }}</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Individual reports -->
+          <div
+            v-else-if="selectedBlock.type === 'records'"
+            class="space-y-3"
+          >
+            <p class="text-xs text-white/60">
+              Adds the individual report of each item you pick, starting on its own page.
+            </p>
+            <div class="flex items-center gap-3 flex-wrap">
+              <select
+                v-model="selectedBlock.entity"
+                aria-label="Individual reports for"
+                class="px-2 py-2 rounded-md bg-white/10 border border-white/15 text-white/90 text-sm"
+                @change="onEntityChange"
+              >
+                <option
+                  v-for="e in RECORD_ENTITIES"
+                  :key="e"
+                  :value="e"
+                >
+                  {{ ENTITY_LABELS[e] }}
+                </option>
+              </select>
+              <label
+                v-if="HAS_PHOTO_LIMIT[selectedBlock.entity as RecordEntity]"
+                class="inline-flex items-center gap-2 text-white/70 text-sm"
+              >
+                Photos per report, at most
+                <input
+                  v-model.number="selectedBlock.photoLimit"
+                  type="number"
+                  min="0"
+                  max="60"
+                  class="w-20 px-2 py-2 rounded-md bg-white/10 border border-white/15 text-white text-sm"
+                  @input="markDirty"
+                >
+              </label>
+            </div>
+            <input
+              v-model="selectedBlock.title"
+              type="text"
+              :placeholder="`Block title (optional — defaults to '${RECORD_TITLES[selectedBlock.entity as RecordEntity]}')`"
+              class="w-full px-3 py-2 rounded-md bg-white/10 border border-white/15 text-white text-sm"
+              @input="markDirty"
+            >
+            <RecordPicker
+              :key="selectedBlock.id"
+              :entity="(selectedBlock.entity as RecordEntity)"
+              :project-id="projectId"
+              :model-value="selectedBlock.recordIds || []"
+              @update:model-value="selectedBlock.recordIds = $event; markDirty()"
+            />
+            <div>
+              <div class="text-white/70 text-sm mb-1.5">
+                Include in each report
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <label
+                  v-for="s in RECORD_SECTIONS[selectedBlock.entity as RecordEntity]"
+                  :key="s.key"
+                  class="inline-flex items-center gap-2 text-sm text-white/85 cursor-pointer"
+                >
+                  <input
+                    v-model="selectedBlock.sections![s.key]"
+                    type="checkbox"
+                    class="accent-emerald-400"
+                    @change="markDirty"
+                  >
+                  <span>{{ s.label }}</span>
+                </label>
+              </div>
+            </div>
           </div>
 
           <!-- Table -->
@@ -460,6 +617,11 @@ import { useProjectStore } from '../../stores/project'
 import { useUiStore } from '../../stores/ui'
 import http from '../../utils/http'
 import { ENTITY_COLUMNS, ENTITY_LABELS } from '../../reports/data/columns'
+import { ANALYTICS_CHARTS, ANALYTICS_ENTITIES, defaultCharts, type AnalyticsEntity } from '../../reports/data/analytics'
+import { REPORT_THEMES } from '../../reports/core/themes'
+import { defaultRecordSections, HAS_PHOTO_LIMIT, RECORD_ENTITIES, RECORD_SECTIONS, RECORD_TITLES, type RecordEntity } from '../../reports/definitions/records'
+import RecordPicker from '../../components/reports/RecordPicker.vue'
+import { folderChoices } from '../../utils/docFolders'
 import { COMPOSER_ENTITIES, type ComposerEntity } from '../../reports/data/fetchRows'
 import {
   generateCompositePdf,
@@ -485,6 +647,8 @@ const saved = ref<ReportDefinitionRecord[]>([])
 const selectedSavedId = ref('')
 const name = ref('')
 const orientation = ref<'portrait' | 'landscape'>('portrait')
+const theme = ref(REPORT_THEMES[0].key)
+const progress = ref('')
 const blocks = ref<ComposerBlock[]>([])
 const selectedBlockId = ref<string | null>(null)
 const dirty = ref(false)
@@ -499,6 +663,8 @@ const BLOCK_TYPE_LABELS: Record<ComposerBlock['type'], string> = {
   table: 'Table',
   documents: 'Documents',
   toc: 'Table of contents',
+  analytics: 'Analytics',
+  records: 'Individual reports',
 }
 const BLOCK_TYPES: Array<{ type: ComposerBlock['type']; label: string }> = [
   { type: 'cover', label: 'Cover' },
@@ -507,6 +673,8 @@ const BLOCK_TYPES: Array<{ type: ComposerBlock['type']; label: string }> = [
   { type: 'text', label: 'Text' },
   { type: 'table', label: 'Table' },
   { type: 'summary', label: 'Summary' },
+  { type: 'analytics', label: 'Analytics' },
+  { type: 'records', label: 'Individual reports' },
   { type: 'documents', label: 'Documents' },
   { type: 'pageBreak', label: 'Page break' },
 ]
@@ -518,7 +686,7 @@ function markDirty() { dirty.value = true }
 function entityColumns(entity?: string) { return ENTITY_COLUMNS[String(entity || '')] || [] }
 
 function blockIcon(b: ComposerBlock): string {
-  return { cover: '🖼️', heading: '🔤', text: '📝', pageBreak: '↡', summary: '∑', table: '📊', documents: '📁', toc: '🗂️' }[b.type] || '▫'
+  return { cover: '🖼️', heading: '🔤', text: '📝', pageBreak: '↡', summary: '∑', table: '📊', documents: '📁', toc: '🗂️', analytics: '📈', records: '📑' }[b.type] || '▫'
 }
 function blockLabel(b: ComposerBlock): string {
   if (b.type === 'table') return b.title || `Table — ${ENTITY_LABELS[String(b.entity)] || b.entity || '?'}`
@@ -528,6 +696,8 @@ function blockLabel(b: ComposerBlock): string {
   if (b.type === 'cover') return b.title || 'Cover page'
   if (b.type === 'documents') return b.title || (b.folderPath ? `Documents — ${b.folderPath}` : 'Documents')
   if (b.type === 'toc') return 'Table of Contents'
+  if (b.type === 'analytics') return b.title || `${ENTITY_LABELS[String(b.entity)]} Analytics`
+  if (b.type === 'records') return `${b.title || RECORD_TITLES[b.entity as RecordEntity]} (${b.recordIds?.length || 0})`
   return 'Page break'
 }
 
@@ -538,6 +708,8 @@ function addBlock(type: ComposerBlock['type']) {
   if (type === 'text') Object.assign(base, { text: '' })
   if (type === 'table') Object.assign(base, { entity: 'issues' as ComposerEntity, columns: [], sortBy: '', sortDir: 'asc', limit: 0, title: '' })
   if (type === 'summary') Object.assign(base, { entity: 'issues' as ComposerEntity, groupBy: 'status', title: '' })
+  if (type === 'analytics') Object.assign(base, { entity: 'issues', charts: defaultCharts('issues'), title: '' })
+  if (type === 'records') Object.assign(base, { entity: 'equipment', recordIds: [], sections: defaultRecordSections('equipment'), photoLimit: 6, title: '' })
   if (type === 'documents') Object.assign(base, { folderId: '', folderPath: '', title: '' })
   blocks.value.push(base)
   selectedBlockId.value = base.id
@@ -553,16 +725,7 @@ async function loadFolders() {
   foldersLoading.value = true
   try {
     const { data } = await http.get(`/api/projects/${projectId.value}/docs/folders/tree`)
-    const out: Array<{ id: string; path: string }> = []
-    const walk = (nodes: any[]) => {
-      for (const n of nodes || []) {
-        if (n && n.id) out.push({ id: String(n.id), path: String(n.path || n.name || '') })
-        if (n && Array.isArray(n.children)) walk(n.children)
-      }
-    }
-    walk(Array.isArray(data?.root) ? data.root : [])
-    out.sort((a, b) => a.path.localeCompare(b.path))
-    folderOptions.value = out
+    folderOptions.value = folderChoices(data)
   } catch (e) {
     ui.showError('Failed to load the Documents folders')
   } finally {
@@ -612,6 +775,8 @@ function onEntityChange() {
   const b = selectedBlock.value
   if (!b) return
   if (b.type === 'table') { b.columns = []; b.sortBy = '' }
+  if (b.type === 'analytics') b.charts = defaultCharts(b.entity as AnalyticsEntity)
+  if (b.type === 'records') { b.recordIds = []; b.sections = defaultRecordSections(b.entity as RecordEntity) }
   if (b.type === 'summary') {
     const defs = entityColumns(b.entity)
     if (!defs.some((d) => d.key === b.groupBy)) b.groupBy = defs.find((d) => d.key === 'status')?.key || defs[0]?.key || ''
@@ -652,7 +817,7 @@ async function onCoverImage(e: Event) {
 // --- Saved reports ---------------------------------------------------------
 
 function currentDefinition(): CompositeDefinition {
-  return { blocks: JSON.parse(JSON.stringify(blocks.value)), orientation: orientation.value }
+  return { blocks: JSON.parse(JSON.stringify(blocks.value)), orientation: orientation.value, theme: theme.value }
 }
 
 async function loadSaved() {
@@ -668,6 +833,7 @@ function newReport() {
   selectedSavedId.value = ''
   name.value = ''
   orientation.value = 'portrait'
+  theme.value = REPORT_THEMES[0].key
   blocks.value = []
   selectedBlockId.value = null
   dirty.value = false
@@ -679,6 +845,7 @@ function onPickSaved() {
   if (!rec) return
   name.value = rec.name
   const def = (rec.definition || {}) as CompositeDefinition
+  theme.value = REPORT_THEMES.find((t) => t.key === def.theme)?.key || REPORT_THEMES[0].key
   orientation.value = def.orientation === 'landscape' ? 'landscape' : 'portrait'
   blocks.value = Array.isArray(def.blocks)
     ? JSON.parse(JSON.stringify(def.blocks)).map((b: any) => ({ ...b, id: b.id || newBlockId() }))
@@ -744,10 +911,12 @@ async function generatePdf() {
       projectId: projectId.value,
       name: name.value.trim() || 'Custom Report',
       definition: currentDefinition(),
+      onProgress: (n, total) => { progress.value = `Adding report ${n} of ${total}…` },
     })
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to generate the report')
   } finally {
+    progress.value = ''
     working.value = false
   }
 }
@@ -770,5 +939,5 @@ async function exportXlsx() {
 }
 
 onMounted(loadSaved)
-watch(projectId, () => { newReport(); loadSaved() })
+watch(projectId, () => { folderOptions.value = []; newReport(); loadSaved() })
 </script>

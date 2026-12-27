@@ -988,6 +988,7 @@ import { useFinalReportStore, type FinalReportSection, type FinalReportCover } f
 import { useProjectStore } from '../../stores/project'
 import { useUiStore } from '../../stores/ui'
 import http from '../../utils/http'
+import { folderChoices } from '../../utils/docFolders'
 
 const props = defineProps<{ id?: string }>()
 const route = useRoute()
@@ -1401,16 +1402,7 @@ async function openFolderSelect() {
     folderSelectLoading.value = true
     try {
       const { data } = await http.get(`/api/projects/${projectId.value}/docs/folders/tree`)
-      const out: Array<{ id: string; path: string }> = []
-      const walk = (nodes: any[]) => {
-        for (const n of nodes || []) {
-          if (n && n.id) out.push({ id: String(n.id), path: String(n.path || n.name || '') })
-          if (n && Array.isArray(n.children)) walk(n.children)
-        }
-      }
-      walk(Array.isArray(data?.root) ? data.root : [])
-      out.sort((a, b) => a.path.localeCompare(b.path))
-      folderOptions.value = out
+      folderOptions.value = folderChoices(data)
     } catch (e) {
       ui.showError('Failed to load the Documents folders')
       showFolderSelectModal.value = false

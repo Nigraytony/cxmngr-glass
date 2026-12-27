@@ -82,7 +82,11 @@ export async function ensureReportFonts(doc: jsPDF): Promise<boolean> {
 // accent = structural slate (bands, rules, table head fill);
 // brand  = emerald, used sparingly (header tick, heading rules, TOC dots).
 // ---------------------------------------------------------------------------
-export const COLORS = {
+export type ColorToken =
+  | 'text' | 'heading' | 'muted' | 'hairline' | 'headerTint' | 'zebra'
+  | 'pass' | 'fail' | 'accent' | 'brand' | 'chart' | 'white'
+// Not frozen: reports/core/themes.ts swaps some of these while a report generates.
+export const COLORS: Record<ColorToken, [number, number, number]> = {
   text: [30, 41, 59], // slate-800 body ink
   heading: [15, 23, 42], // slate-900
   muted: [100, 116, 139], // slate-500
@@ -93,9 +97,9 @@ export const COLORS = {
   fail: [185, 28, 28],
   accent: [15, 23, 42], // slate-900 structure
   brand: [16, 185, 129], // emerald-500 accent
+  chart: [5, 150, 105], // emerald-600, the brand hue dark enough for bars on white
   white: [255, 255, 255],
-} as const
-export type ColorToken = keyof typeof COLORS
+}
 
 export function setColor(doc: jsPDF, token: ColorToken): void {
   const c = COLORS[token]

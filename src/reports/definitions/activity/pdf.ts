@@ -24,6 +24,8 @@ export interface ActivityPdfOptions {
   equipmentAppendixBytes?: ArrayBuffer[]
   /** Raw PDF attachments appended at the very end. */
   attachmentsPdfBytes?: ArrayBuffer[]
+  /** False when the report becomes part of another one, which numbers the pages. */
+  pageNumbers?: boolean
 }
 
 const c = (t: readonly number[]) => [t[0], t[1], t[2]] as [number, number, number]
@@ -790,5 +792,5 @@ export async function generateActivityReportPdf(model: ActivityReportModel, opts
     } catch (e) { /* keep core report */ }
   }
 
-  return stampPageXofY(bytes)
+  return opts.pageNumbers === false ? new Uint8Array(bytes) : stampPageXofY(bytes)
 }
