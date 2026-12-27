@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const Equipment = require('../models/equipment');
+const Issue = require('../models/issue')
 const Project = require('../models/project');
 const DocFolder = require('../models/docFolder')
 const DocFile = require('../models/docFile')
@@ -968,7 +969,27 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
   }
 })
 
+// Open issues per equipment. An issue can be linked from its own assetId or
+// equipmentIds, or from the equipment's issue list; it counts once.
+async function openIssueCounts(projectId, docs) {
+  const issues = await Issue.find({ projectId, status: { $nin: ['Closed', 'closed', 'Canceled', 'Cancelled', 'canceled', 'cancelled'] } })
+    .select('_id assetId equipmentIds').lean()
+  const open = new Set(issues.map((i) => String(i._id)))
+  const byEquipment = new Map(docs.map((d) => [
+    String(d._id),
+    new Set((Array.isArray(d.issues) ? d.issues : []).map((v) => String((v && v._id) || v)).filter((id) => open.has(id))),
+  ]))
+  for (const issue of issues) {
+    for (const eq of [issue.assetId, ...(issue.equipmentIds || [])]) {
+      const found = eq && byEquipment.get(String(eq))
+      if (found) found.add(String(issue._id))
+    }
+  }
+  return new Map([...byEquipment].map(([id, set]) => [id, set.size]))
+}
+
 // Read all equipment (paginated, filtered, light projection)
+// includeDetails=1 (reports) adds description, attributes and openIssuesCount.
 router.get('/', auth, requireFeature('equipment'), requirePermission('equipment.read', { projectParam: 'projectId' }), async (req, res) => {
   try {
 		    const page = Math.max(1, parseInt(req.query.page, 10) || 1)
@@ -978,6 +999,7 @@ router.get('/', auth, requireFeature('equipment'), requirePermission('equipment.
 		    const projectId = req.query.projectId
 		    const includeFacets = String(req.query.includeFacets || '').toLowerCase() === 'true' || String(req.query.includeFacets || '') === '1'
 
+    const includeDetails = String(req.query.includeDetails || '') === '1'
     if (!projectId) return res.status(400).send({ error: 'projectId is required' })
     if (!mongoose.Types.ObjectId.isValid(String(projectId))) return res.status(400).send({ error: 'Invalid projectId' })
 
@@ -996,13 +1018,15 @@ router.get('/', auth, requireFeature('equipment'), requirePermission('equipment.
       .sort({ [sortBy]: sortDir, _id: sortDir })
       .skip((page - 1) * perPage)
       .limit(perPage)
-      .select(`${LIGHT_FIELDS} issues checklists functionalTests`)
+      .select(`${LIGHT_FIELDS} issues checklists functionalTests${includeDetails ? ' description attributes' : ''}`)
       .lean()
+    const openIssues = includeDetails ? await openIssueCounts(projectObjectId, docs) : null
 
     const items = []
     for (const it of (docs || [])) {
       const out = { ...(it || {}) }
       out.issuesCount = safeArrayLen(out.issues)
+      if (openIssues) out.openIssuesCount = openIssues.get(String(out._id)) || 0
       out.checklistsCount = safeArrayLen(out.checklists)
       out.fptCount = safeArrayLen(out.functionalTests)
       out.checklistsBySystem = checklistSystemCountsFromChecklists(out.checklists)

@@ -29,6 +29,8 @@ async function pageThrough(url: string, baseParams: Record<string, any>): Promis
 export interface EntityRowsResult {
   rows: any[]
   ctx: Record<string, any>
+  /** The rows could not be loaded. */
+  failed?: boolean
 }
 
 export async function fetchEntityRows(entity: ComposerEntity, projectId: string): Promise<EntityRowsResult> {
@@ -39,7 +41,7 @@ export async function fetchEntityRows(entity: ComposerEntity, projectId: string)
       return { rows: await pageThrough('/api/issues', { projectId: pid }), ctx: {} }
     case 'equipment':
       // The equipment space column prefers the server-provided spaceChain.
-      return { rows: await pageThrough('/api/equipment', { projectId: pid }), ctx: {} }
+      return { rows: await pageThrough('/api/equipment', { projectId: pid, includeDetails: 1 }), ctx: {} }
     case 'activities':
       return { rows: await pageThrough('/api/activities', { projectId: pid }), ctx: {} }
     case 'spaces': {
@@ -52,10 +54,10 @@ export async function fetchEntityRows(entity: ComposerEntity, projectId: string)
       return { rows, ctx: { spacesById } }
     }
     case 'systems':
-      return { rows: await pageThrough('/api/systems', { projectId: pid }), ctx: {} }
+      return { rows: await pageThrough(`/api/systems/project/${pid}`, {}), ctx: {} }
     case 'oprItems': {
       const [items, cats] = await Promise.all([
-        http.get(`/api/projects/${pid}/opr/link/items`).then(r => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
+        http.get(`/api/projects/${pid}/opr/link/items`).then(r => (Array.isArray(r.data) ? r.data : [])),
         http.get(`/api/projects/${pid}/opr/link/categories`).then(r => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
       ])
       const categoriesById: Record<string, any> = {}
@@ -66,7 +68,7 @@ export async function fetchEntityRows(entity: ComposerEntity, projectId: string)
       return { rows: items, ctx: { categoriesById } }
     }
     case 'templates':
-      return { rows: await pageThrough('/api/templates', { projectId: pid }), ctx: {} }
+      return { rows: await pageThrough('/api/templates', { projectId: pid, includeDetails: 1 }), ctx: {} }
     default:
       return { rows: [], ctx: {} }
   }

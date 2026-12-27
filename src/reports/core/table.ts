@@ -51,6 +51,8 @@ export function drawTable(rd: ReportDoc, opts: DrawTableOptions): void {
     // Phase 8 look: slate header band with white text, horizontal hairline
     // row separators only (no vertical grid), faint slate-50 zebra.
     theme: 'plain',
+    // Keep a row on one page (a row taller than a page still splits).
+    rowPageBreak: 'avoid',
     styles: {
       font: SANS,
       fontSize: SIZES.tableCell,

@@ -4117,7 +4117,7 @@ async function fetchAllFilteredEquipment(): Promise<any[]> {
     const local = await equipmentStore.fetchByProject(pid)
     return Array.isArray(local) ? local : (equipmentStore.items || [])
   }
-  const baseParams: any = { projectId: pid }
+  const baseParams: any = { projectId: pid, includeDetails: 1 }
   if (search.value) baseParams.search = search.value
   if (typeFilter.value) baseParams.type = typeFilter.value
   if (systemFilter.value) baseParams.system = systemFilter.value

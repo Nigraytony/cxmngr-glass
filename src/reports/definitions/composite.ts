@@ -53,10 +53,20 @@ async function prefetchEntities(definition: CompositeDefinition, projectId: stri
     try {
       cache.set(e, await fetchEntityRows(e as ComposerEntity, projectId))
     } catch (err) {
-      cache.set(e, { rows: [], ctx: {} })
+      cache.set(e, { rows: [], ctx: {}, failed: true })
     }
   }))
   return cache
+}
+
+/** Say so when data could not be loaded, rather than print an empty table. */
+function drawLoadFailure(rd: ReportDoc) {
+  rd.doc.setFont(SANS, 'normal'); rd.doc.setFontSize(9)
+  rd.doc.setTextColor(185, 28, 28)
+  rd.ensureSpace(6)
+  rd.doc.text('This data could not be loaded. Generate the report again.', rd.margin, rd.y)
+  rd.doc.setTextColor(0)
+  rd.y += 8
 }
 
 function resolveTableColumns(block: ComposerBlock) {
@@ -293,6 +303,7 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
       pushTocEntry(b)
       doc.text(normalizePdfText(b.title || `${ENTITY_LABELS[String(b.entity)] || b.entity} by ${groupLabel}`), rd.margin, rd.y)
       rd.y += 6
+      if (data.failed) { drawLoadFailure(rd); continue }
       doc.setFont(SANS, 'normal'); doc.setFontSize(9.5)
       rd.ensureSpace(6)
       doc.setTextColor(100)
@@ -368,6 +379,7 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
       pushTocEntry(b)
       doc.text(normalizePdfText(b.title || ENTITY_LABELS[String(b.entity)] || String(b.entity)), rd.margin, rd.y)
       rd.y += 6
+      if (data.failed) { drawLoadFailure(rd); continue }
       if (!rows.length) {
         doc.setFont(SANS, 'normal'); doc.setFontSize(9)
         doc.setTextColor(120)
@@ -449,6 +461,8 @@ export async function generateCompositeXlsx(opts: GenerateCompositeOptions): Pro
   const blocks = (opts.definition?.blocks || []).filter((b) => b.type === 'table' && b.entity)
   if (!blocks.length) return 0
   const cache = await prefetchEntities(opts.definition, opts.projectId)
+  const failed = blocks.find((b) => cache.get(String(b.entity))?.failed)
+  if (failed) throw new Error(`${ENTITY_LABELS[String(failed.entity)] || failed.entity} could not be loaded. Please try again.`)
   const XLSX = await import('xlsx')
   const wb = XLSX.utils.book_new()
   const usedNames = new Set<string>()

@@ -282,8 +282,10 @@ router.get('/', auth, requireFeature('templates'), requirePermission('templates.
 
     const totalAll = await Template.countDocuments({ projectId })
     const total = await Template.countDocuments(filter)
+    // Reports ask for the description, which list pages don't need.
+    const includeDetails = String(req.query.includeDetails || '') === '1'
     let items = await Template.find(filter)
-      .select(LIGHT_FIELDS)
+      .select(includeDetails ? `${LIGHT_FIELDS} description` : LIGHT_FIELDS)
       .sort({ [sortBy]: sortDir })
       .skip((page - 1) * perPage)
       .limit(perPage)

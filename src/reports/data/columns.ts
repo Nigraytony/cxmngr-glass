@@ -1,5 +1,6 @@
 // Per-entity column definitions for list exports (CSV/XLSX/List-PDF) and the
 // column chooser. One definition per entity, shared by every output format.
+import { formatDateOnly } from '../core/dates'
 import { htmlToText } from '../core/text'
 
 export interface ColumnDef {
@@ -18,6 +19,15 @@ function dateCell(v: any): string {
   try { return new Date(v).toLocaleDateString() } catch (e) { return String(v) }
 }
 
+// Lists send counts instead of the heavy arrays; full records have the arrays.
+// Blank when there is neither, so a report never states a 0 nobody counted.
+function countCell(count: any, list: any): string {
+  if (Array.isArray(list)) return String(list.length)
+  return typeof count === 'number' ? String(count) : ''
+}
+
+const isClosed = (issue: any) => ['closed', 'cancelled', 'canceled'].includes(String(issue?.status || '').toLowerCase())
+
 export const ISSUE_COLUMNS: ColumnDef[] = [
   { key: 'number', label: '#', weight: 0.5 },
   { key: 'title', label: 'Title', weight: 1.5 },
@@ -26,10 +36,10 @@ export const ISSUE_COLUMNS: ColumnDef[] = [
   { key: 'priority', label: 'Priority', weight: 0.625, accessor: r => r?.priority || r?.severity || '' },
   { key: 'status', label: 'Status', weight: 0.5 },
   { key: 'foundBy', label: 'Found By', enabled: false },
-  { key: 'dateFound', label: 'Date Found', enabled: false, accessor: r => dateCell(r?.dateFound) },
+  { key: 'dateFound', label: 'Date Found', enabled: false, accessor: r => formatDateOnly(r?.dateFound) },
   { key: 'assignedTo', label: 'Assigned To', accessor: r => r?.assignedTo || r?.responsible_person || '' },
-  { key: 'dueDate', label: 'Due Date', accessor: r => dateCell(r?.dueDate) },
-  { key: 'closedDate', label: 'Closed Date', enabled: false, accessor: r => dateCell(r?.closedDate) },
+  { key: 'dueDate', label: 'Due Date', accessor: r => formatDateOnly(r?.dueDate) },
+  { key: 'closedDate', label: 'Closed Date', enabled: false, accessor: r => formatDateOnly(r?.closedDate) },
   { key: 'location', label: 'Location' },
   { key: 'system', label: 'System' },
   { key: 'recommendation', label: 'Recommendation', weight: 2, enabled: false, accessor: r => htmlToText(r?.recommendation) },
@@ -37,13 +47,15 @@ export const ISSUE_COLUMNS: ColumnDef[] = [
   { key: 'createdAt', label: 'Created', enabled: false, accessor: r => dateCell(r?.createdAt) },
 ]
 
-function equipAttr(row: any, key: string): string {
-  if (Array.isArray(row?.attributes)) {
-    for (const a of row.attributes) {
-      if (a && typeof a === 'object' && a.key === key && a.value) return String(a.value)
-    }
-  } else if (row?.attributes && typeof row.attributes === 'object') {
-    if (row.attributes[key]) return String(row.attributes[key])
+/** The first filled-in attribute with one of these names. */
+function equipAttr(row: any, ...names: string[]): string {
+  const src = row?.attributes
+  const pairs: Array<[string, any]> = Array.isArray(src)
+    ? src.filter((a: any) => a && typeof a === 'object').map((a: any) => [String(a.key || ''), a.value])
+    : Object.entries(src || {})
+  for (const name of names) {
+    const hit = pairs.find(([key, value]) => value && key.trim().toLowerCase() === name.toLowerCase())
+    if (hit) return String(hit[1])
   }
   return ''
 }
@@ -62,17 +74,17 @@ export const EQUIPMENT_COLUMNS: ColumnDef[] = [
     return sp ? String(sp.title || sp.tag || '') : String(r?.location || '')
   } },
   { key: 'responsible', label: 'Responsible', enabled: false },
-  { key: 'manufacturer', label: 'Manufacturer', enabled: false, accessor: r => equipAttr(r, 'Manufacturer') },
+  { key: 'manufacturer', label: 'Manufacturer', enabled: false, accessor: r => equipAttr(r, 'Manufacturer', 'Make') },
   { key: 'model', label: 'Model', enabled: false, accessor: r => equipAttr(r, 'Model') },
-  { key: 'serial', label: 'Serial', enabled: false, accessor: r => equipAttr(r, 'Serial Number') || equipAttr(r, 'Serial') },
+  { key: 'serial', label: 'Serial', enabled: false, accessor: r => equipAttr(r, 'Serial Number', 'Serial') },
   { key: 'description', label: 'Description', weight: 2, enabled: false, accessor: r => htmlToText(r?.description) },
-  { key: 'checklists', label: 'Checklists', enabled: false, accessor: r => String(Array.isArray(r?.checklists) ? r.checklists.length : 0) },
-  { key: 'functionalTests', label: 'FPTs', enabled: false, accessor: r => String(Array.isArray(r?.functionalTests) ? r.functionalTests.length : 0) },
+  { key: 'checklists', label: 'Checklists', enabled: false, accessor: r => countCell(r?.checklistsCount, r?.checklists) },
+  { key: 'functionalTests', label: 'FPTs', enabled: false, accessor: r => countCell(r?.fptCount, r?.functionalTests) },
   { key: 'issues', label: 'Open Issues', enabled: false, accessor: (r, ctx) => {
+    if (typeof r?.openIssuesCount === 'number') return String(r.openIssuesCount)
+    if (!Array.isArray(ctx?.issues)) return ''
     const eqId = String(r?.id || r?._id || '')
-    const all: any[] = ctx?.issues || []
-    if (!eqId || !all.length) return String(Array.isArray(r?.issues) ? r.issues.length : 0)
-    return String(all.filter(i => String(i?.assetId || '') === eqId && String(i?.status || '').toLowerCase() !== 'closed').length)
+    return String(ctx.issues.filter((i: any) => String(i?.assetId || '') === eqId && !isClosed(i)).length)
   } },
   { key: 'updatedAt', label: 'Updated', enabled: false, accessor: r => dateCell(r?.updatedAt) },
 ]
@@ -80,12 +92,12 @@ export const EQUIPMENT_COLUMNS: ColumnDef[] = [
 export const ACTIVITY_COLUMNS: ColumnDef[] = [
   { key: 'name', label: 'Name', weight: 1.6 },
   { key: 'type', label: 'Type' },
-  { key: 'startDate', label: 'Start', weight: 0.7, accessor: r => dateCell(r?.startDate) },
-  { key: 'endDate', label: 'End', weight: 0.7, accessor: r => dateCell(r?.endDate) },
+  { key: 'startDate', label: 'Start', weight: 0.7, accessor: r => formatDateOnly(r?.startDate) },
+  { key: 'endDate', label: 'End', weight: 0.7, accessor: r => formatDateOnly(r?.endDate) },
   { key: 'location', label: 'Location' },
   { key: 'description', label: 'Description', weight: 2.4, enabled: false, accessor: r => htmlToText(r?.descriptionHtml || r?.description) },
-  { key: 'equipmentCount', label: 'Equipment', weight: 0.6, enabled: false, accessor: r => String(Array.isArray(r?.equipment) ? r.equipment.length : 0) },
-  { key: 'issuesCount', label: 'Issues', weight: 0.6, enabled: false, accessor: r => String(Array.isArray(r?.issues) ? r.issues.length : 0) },
+  { key: 'equipmentCount', label: 'Equipment', weight: 0.6, enabled: false, accessor: r => countCell(r?.equipmentCount, r?.equipment) },
+  { key: 'issuesCount', label: 'Issues', weight: 0.6, enabled: false, accessor: r => countCell(r?.issuesCount, r?.issues) },
   { key: 'updatedAt', label: 'Updated', weight: 0.7, enabled: false, accessor: r => dateCell(r?.updatedAt) },
 ]
 
@@ -131,8 +143,8 @@ export const TEMPLATE_COLUMNS: ColumnDef[] = [
   { key: 'system', label: 'System' },
   { key: 'status', label: 'Status' },
   { key: 'instancesCount', label: 'Instances', weight: 0.6, accessor: r => (r?.instancesCount == null ? '' : String(r.instancesCount)) },
-  { key: 'checklists', label: 'Checklists', weight: 0.6, enabled: false, accessor: r => String(Array.isArray(r?.checklists) ? r.checklists.length : 0) },
-  { key: 'functionalTests', label: 'FPTs', weight: 0.6, enabled: false, accessor: r => String(Array.isArray(r?.functionalTests) ? r.functionalTests.length : 0) },
+  { key: 'checklists', label: 'Checklists', weight: 0.6, enabled: false, accessor: r => countCell(r?.checklistsCount, r?.checklists) },
+  { key: 'functionalTests', label: 'FPTs', weight: 0.6, enabled: false, accessor: r => countCell(r?.functionalTestsCount, r?.functionalTests) },
   { key: 'description', label: 'Description', weight: 2, enabled: false, accessor: r => htmlToText(r?.description) },
   { key: 'tags', label: 'Tags', enabled: false },
   { key: 'updatedAt', label: 'Updated', weight: 0.7, enabled: false, accessor: r => dateCell(r?.updatedAt) },
