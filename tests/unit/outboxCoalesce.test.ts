@@ -56,4 +56,12 @@ describe('outbox.recordWrite (coalescing)', () => {
 
     expect(await outbox.count()).toBe(2)
   })
+
+  it('remembers removed comments when a later edit replaces the list', async () => {
+    const w = (comments: any[]) => outbox.recordWrite({ entity: 'activity', op: 'update', entityId: 'a1', projectId: 'p1', payload: { comments } })
+    await w([{ _id: 'c2', text: 'two' }, { _id: 'c1', removed: true }])
+    await w([{ _id: 'c2', text: 'two' }, { text: 'new' }])
+    const [op] = await outbox.all()
+    expect(op.payload.comments).toEqual([{ _id: 'c2', text: 'two' }, { text: 'new' }, { _id: 'c1', removed: true }])
+  })
 })

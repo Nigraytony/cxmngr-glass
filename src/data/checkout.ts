@@ -2,16 +2,18 @@
 //
 //  - checkoutProject(): pull a project's Assets/Activities/Issues (+ Actions)
 //    into IndexedDB for offline use.
-//  - checkInProject(): replay the outbox back through the repositories, applying
-//    the Phase-1 conflict policy (last-write-wins with a surfaced report).
+//  - checkInProject(): replay the outbox back through the repositories. Edits
+//    are merged with what teammates changed meanwhile (merge.ts); a real clash
+//    stays queued as `op.review` until the user answers it.
 //  - discardCheckout(): drop all local data + queued edits.
 //
 // Repositories are injectable (`opts.repos`) so the engine is unit-testable
 // without a network. Defaults to the real repositories.
-import { db, type OutboxOp, type CheckoutMeta } from './db'
+import { db, type OutboxOp, type OpReview, type CheckoutMeta } from './db'
 import { outbox } from './outbox'
+import { mergeRecord } from './merge'
 import { setReplaying } from './offlineGate'
-import { syncPendingPhotos, pendingPhotoCount } from './offlinePhotos'
+import { syncPendingPhotos, pendingPhotoCount, removePhotosFor } from './offlinePhotos'
 import activitiesRepository from './activitiesRepository'
 import issuesRepository from './issuesRepository'
 import equipmentRepository from './equipmentRepository'
@@ -75,6 +77,19 @@ async function hydrateFullRecords(
 
 // ---- Checkout (hydrate local store) -------------------------------------
 
+// The issues endpoint answers at most 200 at a time.
+async function listAllIssues(repos: CheckInRepos, projectId: string): Promise<any[]> {
+  const perPage = 200
+  const byId = new Map<string, any>()
+  for (let page = 1; ; page++) {
+    const res = await repos.issues.list({ projectId, page, perPage })
+    if (Array.isArray(res)) return res
+    const items = Array.isArray(res?.items) ? res.items : []
+    for (const it of items) byId.set(String(it._id || it.id), it)
+    if (items.length < perPage) return [...byId.values()]
+  }
+}
+
 export interface CheckoutSummary {
   projectId: string
   activities: number
@@ -108,16 +123,11 @@ export async function checkoutProject(
     }
   }
 
-  const [activities, issuesRaw, equipment] = await Promise.all([
+  const [activities, issues, equipment] = await Promise.all([
     hydrate(() => repos.activities.list({ projectId })),
-    hydrate(() => repos.issues.list({ projectId })),
+    hydrate(() => listAllIssues(repos, projectId)),
     hydrate(() => repos.equipment.listByProject(projectId)),
   ])
-  // Issues list may be an array or a paginated { items } shape.
-  const issues = Array.isArray(issuesRaw)
-    ? issuesRaw
-    : (Array.isArray(issuesRaw?.items) ? issuesRaw.items : [])
-
   // Upgrade the light list payloads to full detail records for offline use.
   const [fullActivities, fullIssues, fullEquipment] = await Promise.all([
     hydrateFullRecords(activities || [], repos.activities?.get ? (id: string) => repos.activities.get(id, { includePhotos: true }) : undefined),
@@ -163,13 +173,6 @@ export async function checkoutProject(
 
 // ---- Check-in (replay outbox) -------------------------------------------
 
-export interface CheckInConflict {
-  entity: string
-  entityId: string
-  overwritten: any // server state we wrote over (last-write-wins)
-  resolved: boolean // false if the forced re-apply still conflicted
-}
-
 export interface CheckInFailure {
   entity: string
   op: string
@@ -179,7 +182,8 @@ export interface CheckInFailure {
 
 export interface CheckInReport {
   applied: number
-  conflicts: CheckInConflict[]
+  merged: number // of those, combined with a teammate's changes
+  review: number // waiting for the user's decision
   failed: CheckInFailure[]
   remaining: number // ops still queued after this run (outbox + pending photos)
   aborted: boolean // true if we stopped early (connectivity lost mid-sync)
@@ -187,54 +191,129 @@ export interface CheckInReport {
   photosFailed?: number
 }
 
-async function replayOp(op: OutboxOp, repos: CheckInRepos): Promise<{ conflict?: CheckInConflict }> {
+type Outcome = { merged?: boolean; review?: OpReview; next?: OutboxOp }
+
+const isGone = (e: any) => e?.response?.status === 404
+
+async function fetchCurrent(repo: any, id: string): Promise<any> {
+  try {
+    return (await repo.get(id, { includePhotos: true })) || null
+  } catch (e) {
+    if (isGone(e)) return null
+    throw e
+  }
+}
+
+// Combine the edit with what the server has now and send only what differs.
+async function mergeAndSend(op: OutboxOp, repo: any): Promise<Outcome> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const theirs = await fetchCurrent(repo, op.entityId)
+    if (!theirs) return { review: { kind: 'deleted' } }
+    const { changes, conflicts } = mergeRecord(op.base, op.payload, theirs, op.choices)
+    if (conflicts.length) return { review: { kind: 'fields', conflicts } }
+    if (!Object.keys(changes).length) return { merged: true }
+    const res = await repo.update(op.entityId, changes, { expectedVersion: theirs.__v })
+    if (!res?.conflict) return { merged: true }
+  }
+  // Someone is saving this record right now.
+  const busy: any = new Error('This record is being edited by someone else. Try checking in again.')
+  busy.response = { status: 409, data: { error: busy.message } }
+  throw busy
+}
+
+// New records go first, in the order they can refer to each other, so that edits
+// linking to them (coalesced into an older queue entry) find them on the server.
+const CREATE_ORDER = ['equipment', 'activity', 'action', 'issue']
+function inSendOrder(ops: OutboxOp[]): OutboxOp[] {
+  const rank = (op: OutboxOp) => (op.op === 'create' ? CREATE_ORDER.indexOf(op.entity) : CREATE_ORDER.length)
+  return [...ops].sort((a, b) => rank(a) - rank(b) || (a.id ?? 0) - (b.id ?? 0))
+}
+
+// Creating a record ignores its comments and linked issues, and the issues may
+// not exist yet. They are sent afterwards, as an edit of the new record.
+function splitCreate(op: OutboxOp): { record: any; next?: OutboxOp } {
+  if (op.entity === 'issue') return { record: op.payload }
+  const { comments, issues, ...record } = op.payload || {}
+  const late = Object.fromEntries(Object.entries({ comments, issues }).filter(([, v]) => Array.isArray(v) && v.length))
+  if (!Object.keys(late).length) return { record }
+  return {
+    record,
+    next: {
+      id: op.id, entity: op.entity, op: 'update', entityId: op.entityId, projectId: op.projectId, createdAt: op.createdAt,
+      payload: late, base: { ...record, comments: [], issues: [] },
+    },
+  }
+}
+
+async function replayOp(op: OutboxOp, repos: CheckInRepos): Promise<Outcome> {
   const repo = repoFor(op.entity, repos)
 
   if (op.op === 'create') {
-    await repo.create(op.payload)
-    return {}
+    const { record, next } = splitCreate(op)
+    if (op.attempted) {
+      // The earlier attempt may have landed, before later edits were added.
+      const theirs = await fetchCurrent(repo, op.entityId)
+      if (theirs) {
+        const outcome = await mergeAndSend({ ...op, payload: record }, repo)
+        return outcome.review ? outcome : { ...outcome, next }
+      }
+    }
+    Object.assign(op, { attempted: true, base: record })
+    await outbox.save(op)
+    await repo.create(record)
+    return { next }
   }
+
   if (op.op === 'delete') {
+    const theirs = await fetchCurrent(repo, op.entityId)
+    if (!theirs) return {}
+    const seen = `${theirs.__v}/${theirs.updatedAt}`
+    const agreed = op.choices?.delete?.seen === seen
+    // Without a version (older queue entries) there is nothing to compare.
+    const changed = typeof op.expectedVersion === 'number' && op.expectedVersion !== theirs.__v
+    if (changed && !agreed) return { review: { kind: 'changed', seen } }
     await repo.remove(op.entityId, op.projectId)
     return {}
   }
 
-  // update — may return an UpdateResult with a conflict (activities/issues/
-  // equipment). actions.update returns raw data and never reports conflicts.
-  const res: any = await repo.update(op.entityId, op.payload, { expectedVersion: op.expectedVersion })
-  if (res && res.conflict) {
-    // Phase-1 policy: last-write-wins with a surfaced report. Re-apply the
-    // local change against the server's current version, recording what we
-    // overwrote so the user gets a post-sync summary.
-    const overwritten = res.current
-    const retry: any = await repo.update(op.entityId, op.payload, { expectedVersion: res.currentVersion })
-    return {
-      conflict: {
-        entity: op.entity,
-        entityId: op.entityId,
-        overwritten,
-        resolved: !(retry && retry.conflict),
-      },
-    }
+  // Actions have no version check on the server, so always compare those.
+  if (op.entity === 'action' || typeof op.expectedVersion !== 'number' || op.choices || op.review) return mergeAndSend(op, repo)
+  try {
+    const res = await repo.update(op.entityId, op.payload, { expectedVersion: op.expectedVersion })
+    return res?.conflict ? await mergeAndSend(op, repo) : {}
+  } catch (e) {
+    if (isGone(e)) return { review: { kind: 'deleted' } }
+    throw e
   }
-  return {}
 }
+
+const PHOTO_REPOS: Record<string, keyof CheckInRepos> = { issue: 'issues', activity: 'activities', action: 'actions', equipment: 'equipment' }
 
 export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promise<CheckInReport> {
   const repos = opts.repos || defaultRepos
-  const ops = await outbox.all()
-  const report: CheckInReport = { applied: 0, conflicts: [], failed: [], remaining: 0, aborted: false }
+  const ops = inSendOrder(await outbox.all())
+  const report: CheckInReport = { applied: 0, merged: 0, review: 0, failed: [], remaining: 0, aborted: false }
 
   // Force every replayed op onto the network (never the local fallback) for the
-  // duration of the loop. See offlineGate.useLocal / shouldFallBackToLocal.
+  // whole check-in. See offlineGate.useLocal / shouldFallBackToLocal.
   setReplaying(true)
   try {
     for (const op of ops) {
       try {
         const outcome = await replayOp(op, repos)
-        if (outcome.conflict) report.conflicts.push(outcome.conflict)
+        if (outcome.review) {
+          await outbox.save({ ...op, review: outcome.review, error: undefined })
+          report.review++
+          continue
+        }
+        if (outcome.next) {
+          await outbox.save(outcome.next)
+          ops.push(outcome.next)
+          continue
+        }
         await outbox.remove(op.id!)
         report.applied++
+        if (outcome.merged) report.merged++
       } catch (e: any) {
         if (!e?.response) {
           // No HTTP response => connectivity lost. Stop; queued ops remain for
@@ -242,36 +321,60 @@ export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promi
           report.aborted = true
           break
         }
-        // Server rejected (4xx/5xx). Keep the op queued and record the failure.
-        report.failed.push({
-          entity: op.entity,
-          op: op.op,
-          entityId: op.entityId,
-          error: e?.response?.data?.error || e?.message || 'Request failed',
-        })
+        // Server rejected (4xx/5xx). Keep the op queued with the reason.
+        const error = e?.response?.data?.error || e?.message || 'Request failed'
+        await outbox.save({ ...op, review: undefined, error })
+        report.failed.push({ entity: op.entity, op: op.op, entityId: op.entityId, error })
       }
+    }
+
+    // Photos go last, so a record created offline exists by now. Photos of a
+    // record that wasn't created, or was deleted, wait with it.
+    if (!report.aborted) {
+      const waiting = (await outbox.all()).filter((o) => o.op === 'create' || o.review?.kind === 'deleted')
+      const photoRes = await syncPendingPhotos({
+        hold: new Set(waiting.map((o) => o.entityId)),
+        exists: async (entityType, entityId) => {
+          const repo = repos[PHOTO_REPOS[String(entityType).toLowerCase()]]
+          return repo?.get ? Boolean(await fetchCurrent(repo, entityId)) : true
+        },
+      })
+      report.photosUploaded = photoRes.uploaded
+      report.photosFailed = photoRes.failed
     }
   } finally {
     setReplaying(false)
-  }
-
-  // Replay queued offline photos via each entity's multipart endpoint. Entity
-  // creates/updates have already replayed above, so a client-generated entityId
-  // now exists on the server. Skip if the outbox replay lost connectivity.
-  if (!report.aborted) {
-    try {
-      const photoRes = await syncPendingPhotos()
-      report.photosUploaded = photoRes.uploaded
-      report.photosFailed = photoRes.failed
-    } catch (e) {
-      // Leave photos queued for the next attempt.
-    }
   }
 
   // `remaining` gates the caller's lock-release/discard; count both queues so a
   // failed photo upload doesn't drop the checkout with photos still pending.
   report.remaining = (await outbox.count()) + (await pendingPhotoCount())
   return report
+}
+
+// ---- Answers from the review screen --------------------------------------
+
+/** Forget one queued change, and the photos that depend on it. */
+export async function dropOp(op: OutboxOp): Promise<void> {
+  await outbox.remove(op.id!)
+  if (op.op === 'create' || op.review?.kind === 'deleted') await removePhotosFor(op.entityId)
+}
+
+/** Create a record again that was deleted on the server, with the local edits. */
+export async function restoreDeleted(op: OutboxOp): Promise<void> {
+  const full: any = { ...(op.base || {}), ...(op.payload || {}) }
+  const { photos: _p, attachments: _a, logs: _l, __v: _v, ...record } = full
+  if (op.entity === 'issue') delete record.number // the server numbers issues
+  await outbox.save({
+    id: op.id, entity: op.entity, op: 'create', entityId: op.entityId, projectId: op.projectId, createdAt: op.createdAt,
+    payload: { ...record, _id: op.entityId, projectId: op.projectId },
+  })
+}
+
+/** Delete a record even though someone changed it meanwhile. */
+export async function confirmDelete(op: OutboxOp): Promise<void> {
+  if (op.review?.kind !== 'changed') return
+  await outbox.save({ ...op, choices: { delete: { pick: 'mine', seen: op.review.seen } } })
 }
 
 // ---- Misc ---------------------------------------------------------------

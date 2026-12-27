@@ -13,7 +13,7 @@ vi.mock('axios', () => ({ default: { create: () => ({ put: blobPut }) } }))
 
 import { db } from '../../src/data/db'
 import {
-  pendingPhotosFor, pendingPhotoCount, stripLocalPhotos, syncPendingPhotos,
+  pendingPhotosFor, pendingPhotoCount, stripLocalPhotos, syncPendingPhotos, failedPhotos,
 } from '../../src/data/offlinePhotos'
 
 async function resetDb() {
@@ -102,5 +102,16 @@ describe('syncPendingPhotos — azure (Issue/Activity)', () => {
     const res = await syncPendingPhotos()
     expect(res).toEqual({ uploaded: 0, failed: 1 })
     expect(await pendingPhotoCount()).toBe(1)
+  })
+})
+
+describe('syncPendingPhotos — records that are not there', () => {
+  it('waits with a held record and explains a deleted one, uploading neither', async () => {
+    await seed({ localId: 'l1', system: 'azure', entityType: 'Issue', entityId: 'held' })
+    await seed({ localId: 'l2', system: 'azure', entityType: 'Issue', entityId: 'gone' })
+    const res = await syncPendingPhotos({ hold: new Set(['held']), exists: async () => false })
+    expect(res).toEqual({ uploaded: 0, failed: 1 })
+    expect(httpMock.post).not.toHaveBeenCalled()
+    expect((await failedPhotos()).map((p) => [p.localId, p.error])).toEqual([['l2', 'The record this photo belongs to was deleted.']])
   })
 })

@@ -46,3 +46,17 @@ describe('offlineGate.useLocal', () => {
     expect(isOfflineSessionActive()).toBe(true)
   })
 })
+
+describe('telling the sidebar', () => {
+  it('reports changes once, and a simulated outage only ends on request', async () => {
+    const gate = await import('../../src/data/offlineGate')
+    gate.setOnline(true)
+    const seen: boolean[] = []
+    gate.onOnlineChange((v) => seen.push(v))
+    gate.setOnline(false); gate.setOnline(false); gate.setOnline(true)
+    gate.simulateOffline(true); gate.setOnline(true)
+    expect(gate.isOnline()).toBe(false)
+    gate.simulateOffline(false)
+    expect(seen).toEqual([false, true, false, true])
+  })
+})

@@ -44,6 +44,14 @@
         <p class="text-xs text-white/70">
           Checked out · <span class="text-white">{{ store.pendingCount }}</span> pending
         </p>
+        <button
+          v-if="store.reviewCount"
+          class="mt-1.5 w-full rounded-md border border-amber-400/40 bg-amber-500/25 px-2 py-1.5 text-sm font-medium hover:bg-amber-500/35 disabled:opacity-50"
+          :disabled="busy"
+          @click="reviewOpen = true"
+        >
+          Review {{ store.reviewCount }} {{ store.reviewCount === 1 ? 'change' : 'changes' }}
+        </button>
         <div class="mt-1.5 flex gap-1.5">
           <button
             class="flex-1 rounded-md border border-emerald-400/30 bg-emerald-600/70 px-2 py-1.5 text-sm font-medium hover:bg-emerald-600/80 disabled:cursor-not-allowed disabled:opacity-50"
@@ -68,6 +76,11 @@
         </p>
       </div>
     </div>
+    <CheckInReview
+      v-if="reviewOpen"
+      v-model="reviewOpen"
+      @done="onCheckIn"
+    />
   </div>
 </template>
 
@@ -76,6 +89,7 @@ import { computed, ref, watch } from 'vue'
 import { useOfflineStore } from '../stores/offline'
 import { useProjectStore } from '../stores/project'
 import { useUiStore } from '../stores/ui'
+import CheckInReview from './CheckInReview.vue'
 
 defineProps<{ open?: boolean }>()
 const emit = defineEmits<{ (e: 'expand'): void }>()
@@ -84,6 +98,7 @@ const store = useOfflineStore()
 const projectStore = useProjectStore()
 const ui = useUiStore()
 const busy = ref(false)
+const reviewOpen = ref(false)
 
 const projectId = computed(() =>
   String(projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || ''))
@@ -126,11 +141,16 @@ async function onCheckIn() {
   busy.value = true
   try {
     const r = await store.checkIn()
-    const parts = [`${r.applied} applied`]
-    if (r.conflicts.length) parts.push(`${r.conflicts.length} conflicts`)
-    if (r.failed.length) parts.push(`${r.failed.length} failed`)
-    if (r.aborted) parts.push('paused (offline)')
-    ui.showInfo(`Check-in: ${parts.join(', ')}`)
+    const saved = r.applied + (r.photosUploaded || 0)
+    const merged = r.merged ? ` ${r.merged} combined with changes from your team.` : ''
+    if (r.aborted) {
+      ui.showWarning(`Connection lost. ${saved} saved, ${r.remaining} still on this device. Check in again when you're back online.`)
+    } else if (r.remaining) {
+      ui.showWarning(`${saved} saved, ${r.remaining} still on this device.${merged}`)
+      reviewOpen.value = store.reviewCount > 0
+    } else {
+      ui.showSuccess(`Check-in complete: ${saved} saved.${merged}`)
+    }
   } catch (e: any) {
     ui.showError(e?.message || 'Check-in failed')
   } finally {

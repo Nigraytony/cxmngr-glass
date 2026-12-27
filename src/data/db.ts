@@ -8,6 +8,7 @@
 // step. Importing this module has no effect on the online app; IndexedDB is
 // opened lazily on first access.
 import Dexie, { type Table } from 'dexie'
+import type { Choice, FieldConflict } from './merge'
 
 export type EntityType = 'activity' | 'issue' | 'equipment' | 'action'
 export type OpType = 'create' | 'update' | 'delete'
@@ -22,7 +23,18 @@ export interface OutboxOp {
   payload?: any // create/update body
   expectedVersion?: number | null // __v captured at edit time (optimistic lock)
   createdAt: number // epoch ms
+  base?: any // the record before its first offline edit, for the check-in merge
+  attempted?: boolean // sent before without hearing back, so it may have landed
+  choices?: Record<string, Choice> // the user's answers to `review`
+  review?: OpReview // waiting for the user
+  error?: string // why the server last refused it
 }
+
+// Something check-in can't decide by itself.
+export type OpReview =
+  | { kind: 'fields'; conflicts: FieldConflict[] }
+  | { kind: 'deleted' } // edited here, deleted on the server
+  | { kind: 'changed'; seen: string } // deleted here, edited on the server
 
 // Single-row record describing which project is currently checked out.
 export interface CheckoutMeta {
@@ -34,6 +46,7 @@ export interface CheckoutMeta {
   deviceId?: string
   grant?: string
   grantExpiresAt?: number
+  user?: any // who checked out, to reopen the app offline (offlineSession.ts)
 }
 
 export class OfflineDb extends Dexie {

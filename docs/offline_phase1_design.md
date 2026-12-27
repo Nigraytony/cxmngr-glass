@@ -292,36 +292,26 @@ Phase 1 shipped (feature-flagged): repository seam + `__v`, offline core (Dexie 
 engine), D2 client ids, D1 advisory lock + offline grant, all four entity repos wired, and a sidebar
 UI. The items below are deliberately deferred.
 
-### Concurrency / conflict handling (the big one)
+### Concurrency / conflict handling
 
-The checkout lock is **advisory only** — it blocks a *second offline checkout* (`409
-PROJECT_CHECKED_OUT`) but does **not** freeze online editing. So while one person is offline, the rest
-of the team keeps editing the live project normally. On check-in the Phase-1 policy is **field-level
-last-write-wins favoring the offline device**, with the overwrites recorded in the check-in report.
-That's acceptable for a small team working on mostly-disjoint equipment/issues, but the "single
-writer" guarantee the design assumed isn't actually enforced. Options to strengthen it:
+The checkout lock is **advisory only**: it blocks a second offline checkout but not online editing.
+Since December 2026 check-in no longer overwrites: it merges field by field and asks about real
+clashes, deletions, refusals and failed photos (`src/data/README.md`, "Check-in"). Still open:
 
-- **Warn online editors** that the project (or a specific record) is checked out for offline work —
-  a passive banner, not a hard block, so the team can self-coordinate.
-- **Interactive conflict resolution** instead of silent last-write-wins: on a check-in conflict,
-  show the user both versions (theirs vs. the server's) and let them choose/merge per field, rather
-  than auto-overwriting and only reporting it afterward.
-- **Optional exclusive mode** — let checkout *also* soft-lock online edits (read-only for others)
-  for teams that prefer a hard guarantee; heavier and more disruptive, so opt-in per project.
-- **Deletion edge case** — an offline update to a record another user *deleted* online comes back
-  404 on replay and currently stays queued/flagged; define explicit handling (drop, or resurrect).
+- **Warn online editors** that the project is checked out, with a passive banner.
+- **Optional exclusive mode**: let checkout also make the project read-only for others, per project.
 
 ### Other deferred items (from Phase-1 implementation + shakeout)
 
 - **Grant at rest** — the offline grant is stored in plaintext IndexedDB; the design called for
   encryption. Consider scoping the redeemed token to the project rather than full user scope.
-- **Photos offline (D4)** — activity/issue photo capture is unsupported offline
-  (`OfflineUnsupportedError`); still tied to base64-in-Mongo, which needs the blob/SAS rework.
+- **Photos offline (D4)**: done July 2026 (`src/data/offlinePhotos.ts`). Photos already on the server
+  can't be viewed offline for issues and activities.
 - **Offline-created issues have no `number`** until check-in (the server assigns it); UI shows a
   blank number in the meantime.
 - **`Simulate offline` affordance** — a testing toggle currently visible in the sidebar control;
   hide it from non-testers (sub-flag) before a wider rollout.
 - **Expired-token reconnect** (`ensureOnlineSession` → grant redeem) is wired and API-tested but was
   never exercised through a genuinely expired in-browser session end-to-end.
-- **Actions optimistic locking** — actions still carry no `__v` (backend PATCH uses load-modify-save);
-  finish the `__v` migration there.
+- **Actions optimistic locking**: the server still doesn't check action versions; check-in compares
+  them itself, which leaves a small window during check-in.

@@ -7,7 +7,7 @@ import http from '../utils/http'
 import type { Issue } from '../stores/issues'
 import { withVersion, staleVersionConflict, type UpdateOptions, type UpdateResult } from './optimistic'
 import { db } from './db'
-import { outbox } from './outbox'
+import { outbox, baseOf } from './outbox'
 import { newObjectId } from './clientId'
 import { getCheckedOutProjectId, viaNetwork } from './offlineGate'
 import { toPlain } from './plain'
@@ -86,7 +86,7 @@ export const issuesRepository = {
         await db.issues.put(toPlain(merged))
         const projectId = String((current && current.projectId) || (payload as any).projectId || getCheckedOutProjectId() || '')
         const expectedVersion = opts.expectedVersion ?? (current ? current.__v : undefined)
-        await outbox.recordWrite({ entity: ENTITY, op: 'update', entityId: id, projectId, payload: clean, expectedVersion })
+        await outbox.recordWrite({ entity: ENTITY, op: 'update', entityId: id, projectId, payload: clean, expectedVersion, base: baseOf(current) })
         return { ok: true, data: merged }
       },
     )
@@ -101,7 +101,7 @@ export const issuesRepository = {
         const current = await db.issues.get(id)
         await db.issues.delete(id)
         const pid = String((current && current.projectId) || getCheckedOutProjectId() || '')
-        await outbox.recordWrite({ entity: ENTITY, op: 'delete', entityId: id, projectId: pid })
+        await outbox.recordWrite({ entity: ENTITY, op: 'delete', entityId: id, projectId: pid, expectedVersion: current?.__v, base: baseOf(current) })
         return current || { _id: id }
       },
     )

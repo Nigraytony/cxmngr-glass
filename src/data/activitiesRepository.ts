@@ -17,7 +17,7 @@ import http from '../utils/http'
 import type { Activity } from '../stores/activities'
 import { withVersion, staleVersionConflict, type UpdateOptions, type UpdateResult } from './optimistic'
 import { db } from './db'
-import { outbox } from './outbox'
+import { outbox, baseOf } from './outbox'
 import { newObjectId } from './clientId'
 import { useLocal, getCheckedOutProjectId, OfflineUnsupportedError, viaNetwork, shouldFallBackToLocal, setOnline } from './offlineGate'
 import { toPlain } from './plain'
@@ -112,11 +112,13 @@ export const activitiesRepository = {
         const current = await db.activities.get(id)
         const clean: any = (payload as any).photos !== undefined ? { ...payload, photos: stripLocalPhotos((payload as any).photos) } : payload
         const merged = { ...(current || {}), ...clean, _id: id, updatedAt: nowIso() }
+        // The queue remembers which comments to remove; the local copy just lacks them.
+        if (Array.isArray(merged.comments)) merged.comments = merged.comments.filter((c: any) => !c?.removed)
         await db.activities.put(toPlain(merged))
         const projectId = String((current && current.projectId) || (payload as any).projectId || getCheckedOutProjectId() || '')
         // Capture the version we based this edit on for check-in optimistic locking.
         const expectedVersion = opts.expectedVersion ?? (current ? current.__v : undefined)
-        await outbox.recordWrite({ entity: ENTITY, op: 'update', entityId: id, projectId, payload: clean, expectedVersion })
+        await outbox.recordWrite({ entity: ENTITY, op: 'update', entityId: id, projectId, payload: clean, expectedVersion, base: baseOf(current) })
         // Conflicts can't occur offline — they surface at check-in.
         return { ok: true, data: merged }
       },
@@ -170,7 +172,7 @@ export const activitiesRepository = {
         const current = await db.activities.get(id)
         await db.activities.delete(id)
         const pid = String(projectId || (current && current.projectId) || getCheckedOutProjectId() || '')
-        await outbox.recordWrite({ entity: ENTITY, op: 'delete', entityId: id, projectId: pid })
+        await outbox.recordWrite({ entity: ENTITY, op: 'delete', entityId: id, projectId: pid, expectedVersion: current?.__v, base: baseOf(current) })
       },
       projectId,
     )

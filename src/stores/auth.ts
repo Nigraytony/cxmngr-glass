@@ -2,6 +2,8 @@ import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import { useProjectStore } from './project';
 import { api } from '../utils/api';
+import { isNetworkFailure } from '../data/offlineGate';
+import { openOfflineSession, closeOfflineSession } from '../data/offlineSession';
 
 export type UserRole = 'admin' | 'manager' | 'viewer' | 'globaladmin' | 'superadmin' | 'user';
 
@@ -132,7 +134,12 @@ export const useAuthStore = defineStore('auth', () => {
   const authReady = ref(false);
   const error = ref<string | null>(null);
 
-  const isAuthenticated = computed(() => !!user.value && !!accessToken.value);
+  // Reopened without a network on a checked-out project: there is a user but no
+  // token until the server can be reached again.
+  const offlineSession = ref(false)
+  let serverUnreachable = false
+
+  const isAuthenticated = computed(() => !!user.value && (!!accessToken.value || offlineSession.value));
   const accessTokenExpiresAt = computed(() => decodeJwtExpMs(accessToken.value))
   const idleMs = computed(() => {
     const at = Number(lastActivityAt.value || 0)
@@ -144,6 +151,7 @@ export const useAuthStore = defineStore('auth', () => {
   function setAccessToken(token: string | null) {
     accessToken.value = token;
     if (token) {
+      offlineSession.value = false
       api.defaults.headers.common.Authorization = `Bearer ${token}`;
       try { sessionStorage.setItem('auth.accessToken', token) } catch (e) { /* ignore */ }
     } else {
@@ -155,6 +163,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function clearSession() {
     user.value = null;
+    offlineSession.value = false
     setAccessToken(null);
     lastActivityAt.value = 0
     sessionWarningOpen.value = false
@@ -217,6 +226,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function expireSession(reason: 'expired' | 'inactive' = 'expired', opts?: { announce?: boolean }) {
     if (opts?.announce !== false) markExpiredReason(reason)
+    try { await closeOfflineSession() } catch (e) { /* no local database */ }
     try {
       await api.post('/api/users/logout')
     } catch (e) {
@@ -279,6 +289,7 @@ export const useAuthStore = defineStore('auth', () => {
       // hideSessionWarning() is intentionally kept only in staySignedIn() and login().
       return true;
     } catch (e) {
+      serverUnreachable = isNetworkFailure(e)
       return false;
     }
   }
@@ -295,6 +306,7 @@ export const useAuthStore = defineStore('auth', () => {
       syncDefaultProject(user.value);
       return true;
     } catch (e: any) {
+      serverUnreachable = isNetworkFailure(e)
       error.value = e?.response?.data?.error || 'Failed to load user';
       return false;
     }
@@ -339,6 +351,15 @@ export const useAuthStore = defineStore('auth', () => {
 
       const ok = await refresh();
       if (ok) await fetchMe();
+      if (!user.value && serverUnreachable) {
+        const offline = await openOfflineSession()
+        if (offline) {
+          user.value = offline.user as User
+          offlineSession.value = true
+          markActivity()
+          useProjectStore().setCurrentProject(offline.projectId)
+        }
+      }
     } catch (e) {
       // ignore
     } finally {
