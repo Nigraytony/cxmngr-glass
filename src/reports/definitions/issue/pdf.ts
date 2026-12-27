@@ -24,6 +24,8 @@ export interface IssuePdfOptions {
   project?: any
   /** Section toggles (IssueEdit's report-sections menu); all on by default. */
   sections?: Record<string, boolean>
+  /** False when the report becomes part of another one, which numbers the pages. */
+  pageNumbers?: boolean
 }
 
 /**
@@ -431,7 +433,7 @@ export async function generateIssueDetailPdf(model: IssueReportModel, opts: Issu
     titleFontSize: 10,
   })
   await renderIssueDetailInto(rd, model, opts)
-  return stampPageXofY(rd.output())
+  return opts.pageNumbers === false ? new Uint8Array(rd.output()) : stampPageXofY(rd.output())
 }
 
 /**

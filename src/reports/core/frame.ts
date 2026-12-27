@@ -198,6 +198,8 @@ export class ReportDoc {
   readonly bottomLimit: number
   /** Current draw cursor. Definitions advance it as they draw. */
   y = 0
+  /** The number printed on a page, when it differs from its place in this document. */
+  pageNumberOf: (page: number) => number = (page) => page
 
   private title: string
   private readonly footerLabel: string
@@ -337,7 +339,7 @@ export class ReportDoc {
           margin: this.margin,
           pageWidth: this.pageWidth,
           pageHeight: this.pageHeight,
-          pageNo: this.pageNumbers ? p : '',
+          pageNo: this.pageNumbers ? this.pageNumberOf(p) : '',
           pageDate: this.footerDate ? pageDate : undefined,
           footerLogo: this.footerLogo,
           leftLabel: this.footerLabel,

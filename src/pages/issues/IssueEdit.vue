@@ -1544,6 +1544,7 @@ import { useUiStore } from '../../stores/ui'
 import { useAuthStore } from '../../stores/auth'
 import { useAiStore, type SuggestedTag } from '../../stores/ai'
 import { generateIssueDocx, generateIssuePdf } from '../../reports/definitions/issue'
+import { ISSUE_REPORT_SECTIONS } from '../../reports/definitions/sections'
 import { htmlToText } from '../../reports/core/text'
 import http from '../../utils/http'
 
@@ -2046,17 +2047,6 @@ function formatDateTime(dt?: string): string {
 // The button disables + spins while generating so repeated clicks can't queue
 // duplicate reports (gathering photos/logs takes a few seconds). The ▾ menu
 // picks which sections print, remembered per project.
-const ISSUE_REPORT_SECTIONS: Array<{ key: string; label: string }> = [
-  { key: 'condition', label: 'Condition observed' },
-  { key: 'requiredAction', label: 'Required action' },
-  { key: 'oprItems', label: 'Related OPR items' },
-  { key: 'photos', label: 'Photos' },
-  { key: 'response', label: 'Contractor response' },
-  { key: 'verification', label: 'CxA verification' },
-  { key: 'history', label: 'History' },
-  { key: 'comments', label: 'Comments' },
-  { key: 'distribution', label: 'Distribution' },
-]
 const showReportSections = ref(false)
 const reportSections = reactive<Record<string, boolean>>({})
 const reportSectionsKey = () => `issueReportSections:${projectId.value || 'global'}`

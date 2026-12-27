@@ -3,6 +3,7 @@ import { loadImage, loadPhoto, type LoadedImage } from '../reports/core/images'
 import { htmlToText, splitText } from '../reports/core/text'
 import { insertPdfAttachmentsAt } from '../reports/core/merge'
 import { SANS } from '../reports/core/tokens'
+import { headTint } from '../reports/core/themes'
 import { enabledSectionKeys, normalizeReportSettings, type ReportSection, type SectionDef } from '../reports/core/settings'
 
 export type { ImageFormat } from '../reports/core/images'
@@ -111,6 +112,16 @@ export interface GenerateEquipmentPdfOptions {
   /** Print functional tests that have no recorded results (blank field forms).
    *  Default false: blank FPT tables bloat bundled reports (Activity redesign). */
   includeBlankFpt?: boolean
+  /** False when the report becomes part of another one, which numbers the pages. */
+  pageNumbers?: boolean
+}
+
+/** Where an issue came from; `source` is a structured record on newer issues. */
+export function issueSource(it: any, tag = ''): string {
+  if (it?.__source) return String(it.__source)
+  const s = it?.source
+  if (typeof s === 'string' && s) return s
+  return String(s?.checklistTitle || s?.sourceType || it?.origin || tag || '—')
 }
 
 export async function generateEquipmentPdf(eq: any, project: any, issuesById: Record<string, any>, spacesById: Record<string, any>, opts?: GenerateEquipmentPdfOptions): Promise<ArrayBuffer> {
@@ -127,6 +138,8 @@ export async function generateEquipmentPdf(eq: any, project: any, issuesById: Re
     title: `${headTitle} Report`,
     footerLabel: `${eq.tag || eq.title || 'Equipment'} Report`,
     project,
+    pageNumbers: opts?.pageNumbers,
+    footerDate: opts?.pageNumbers,
   })
   const doc = rd.doc
   const margin = rd.margin
@@ -216,7 +229,7 @@ export async function generateEquipmentPdf(eq: any, project: any, issuesById: Re
   // Checklists
   const renderChecklists = async () => {
     const sections: any[] = Array.isArray(eq.checklists)? eq.checklists : []
-    if (sections.length){ sectionGap(); ensureSpace(12); doc.setFont(SANS,'bold'); doc.setFontSize(13); doc.text('Checklists', margin, y); y +=6; doc.setFont(SANS,'normal'); doc.setFontSize(9.5); for (const s of sections){ const title = String(s?.title || 'Section'); ensureSpace(7); doc.setFont(SANS,'bold'); doc.text(title, margin+1, y); y +=6; doc.setFont(SANS,'normal'); const items: any[] = Array.isArray(s?.questions)? s.questions : (Array.isArray(s?.items)? s.items : []); if(!items.length) continue; const totalW = pageWidth - margin*2 -2; const doneW = 12; const notesW = Math.max(28, Math.min(60, totalW*0.33)); const textW = totalW - doneW - notesW; const tableX = margin + 1; const drawChecklistHeader = () => { ensureSpace(9); doc.setFont(SANS,'bold'); const headerH = 7; doc.setFillColor(235,245,238); doc.rect(tableX,y,totalW,headerH,'F'); doc.rect(tableX,y,totalW,headerH); doc.line(tableX+doneW, y, tableX+doneW, y+headerH); doc.line(tableX+doneW+textW, y, tableX+doneW+textW, y+headerH); doc.text('Done', tableX+1.5, y+5); doc.text('Question', tableX+doneW+1.5, y+5); doc.text('Notes', tableX+doneW+textW+1.5, y+5); y += headerH; doc.setFont(SANS,'normal') }; drawChecklistHeader(); for (const it of items){ let doneTxt = '[ ]'; if (typeof it?.done !== 'undefined'){ doneTxt = it?.done ? '[x]' : '[ ]' } else if (typeof it?.answer !== 'undefined' && it?.answer !== null){ const ans = String(it.answer).toLowerCase(); doneTxt = ans === 'yes' ? '[x]' : (ans === 'na' ? 'N/A' : '[ ]') } const questionText = String(it?.question_text ?? it?.text ?? ''); const qLines = splitText(doc, questionText, textW - 3); const nLines = splitText(doc, String(it?.notes || ''), notesW - 3); const hLines = Math.max(1, qLines.length, nLines.length); const rowH = Math.max(8, hLines*5 + 2); if (ensureSpace(rowH + 2)){ drawChecklistHeader() } doc.rect(tableX, y, totalW, rowH); doc.line(tableX+doneW, y, tableX+doneW, y+rowH); doc.line(tableX+doneW+textW, y, tableX+doneW+textW, y+rowH); doc.text(doneTxt, tableX+1.5, y+5); for (let k=0;k<qLines.length;k++){ doc.text(qLines[k], tableX+doneW+1.5, y+5 + k*5) } for (let k=0;k<nLines.length;k++){ doc.text(nLines[k], tableX+doneW+textW+1.5, y+5 + k*5) } y += rowH } sectionGap(6) } }
+    if (sections.length){ sectionGap(); ensureSpace(12); doc.setFont(SANS,'bold'); doc.setFontSize(13); doc.text('Checklists', margin, y); y +=6; doc.setFont(SANS,'normal'); doc.setFontSize(9.5); for (const s of sections){ const title = String(s?.title || 'Section'); ensureSpace(7); doc.setFont(SANS,'bold'); doc.text(title, margin+1, y); y +=6; doc.setFont(SANS,'normal'); const items: any[] = Array.isArray(s?.questions)? s.questions : (Array.isArray(s?.items)? s.items : []); if(!items.length) continue; const totalW = pageWidth - margin*2 -2; const doneW = 12; const notesW = Math.max(28, Math.min(60, totalW*0.33)); const textW = totalW - doneW - notesW; const tableX = margin + 1; const drawChecklistHeader = () => { ensureSpace(9); doc.setFont(SANS,'bold'); const headerH = 7; doc.setFillColor(...headTint(235, 245, 238)); doc.rect(tableX,y,totalW,headerH,'F'); doc.rect(tableX,y,totalW,headerH); doc.line(tableX+doneW, y, tableX+doneW, y+headerH); doc.line(tableX+doneW+textW, y, tableX+doneW+textW, y+headerH); doc.text('Done', tableX+1.5, y+5); doc.text('Question', tableX+doneW+1.5, y+5); doc.text('Notes', tableX+doneW+textW+1.5, y+5); y += headerH; doc.setFont(SANS,'normal') }; drawChecklistHeader(); for (const it of items){ let doneTxt = '[ ]'; if (typeof it?.done !== 'undefined'){ doneTxt = it?.done ? '[x]' : '[ ]' } else if (typeof it?.answer !== 'undefined' && it?.answer !== null){ const ans = String(it.answer).toLowerCase(); doneTxt = ans === 'yes' ? '[x]' : (ans === 'na' ? 'N/A' : '[ ]') } const questionText = String(it?.question_text ?? it?.text ?? ''); const qLines = splitText(doc, questionText, textW - 3); const nLines = splitText(doc, String(it?.notes || ''), notesW - 3); const hLines = Math.max(1, qLines.length, nLines.length); const rowH = Math.max(8, hLines*5 + 2); if (ensureSpace(rowH + 2)){ drawChecklistHeader() } doc.rect(tableX, y, totalW, rowH); doc.line(tableX+doneW, y, tableX+doneW, y+rowH); doc.line(tableX+doneW+textW, y, tableX+doneW+textW, y+rowH); doc.text(doneTxt, tableX+1.5, y+5); for (let k=0;k<qLines.length;k++){ doc.text(qLines[k], tableX+doneW+1.5, y+5 + k*5) } for (let k=0;k<nLines.length;k++){ doc.text(nLines[k], tableX+doneW+textW+1.5, y+5 + k*5) } y += rowH } sectionGap(6) } }
   }
   // Functional Tests
   const renderFpt = async () => {
@@ -272,7 +285,7 @@ export async function generateEquipmentPdf(eq: any, project: any, issuesById: Re
           const tableX = margin + 1
           const passX = tableX + stepsW
           const drawSheetHeader = () => {
-            ensureSpace(9); doc.setFont(SANS, 'bold'); const headerH = 7; doc.setFillColor(235, 241, 250); doc.rect(tableX, y, totalW, headerH, 'F'); doc.rect(tableX, y, totalW, headerH)
+            ensureSpace(9); doc.setFont(SANS, 'bold'); const headerH = 7; doc.setFillColor(...headTint(235, 241, 250)); doc.rect(tableX, y, totalW, headerH, 'F'); doc.rect(tableX, y, totalW, headerH)
             for (let i = 1; i < cols.length; i++) { const vx = tableX + i * colW; doc.line(vx, y, vx, y + headerH) }
             doc.line(passX, y, passX, y + headerH)
             cols.forEach((c, idx) => { const x = tableX + idx * colW + 1.5; doc.text(String(c.name || ''), x, y + 5) })
@@ -316,7 +329,7 @@ export async function generateEquipmentPdf(eq: any, project: any, issuesById: Re
             const baseW = totalW / cols.length
             const tableX = margin + 1
             const drawTableHeader = () => {
-              ensureSpace(9); doc.setFont(SANS, 'bold'); const headerH = 7; doc.setFillColor(235, 241, 250); doc.rect(tableX, y, totalW, headerH, 'F'); doc.rect(tableX, y, totalW, headerH)
+              ensureSpace(9); doc.setFont(SANS, 'bold'); const headerH = 7; doc.setFillColor(...headTint(235, 241, 250)); doc.rect(tableX, y, totalW, headerH, 'F'); doc.rect(tableX, y, totalW, headerH)
               for (let i = 1; i < cols.length; i++) { const vx = tableX + i * baseW; doc.line(vx, y, vx, y + headerH) }
               cols.forEach((c, idx) => {
                 const x = tableX + idx * baseW + 1.5
@@ -534,7 +547,7 @@ export async function generateEquipmentPdf(eq: any, project: any, issuesById: Re
         ensureSpace(9)
         doc.setFont(SANS,'bold')
         const headerH = 7
-        doc.setFillColor(250,236,236)
+        doc.setFillColor(...headTint(250, 236, 236))
         doc.rect(tableX, y, totalW, headerH, 'F')
         doc.rect(tableX, y, totalW, headerH)
         const colXs = [
@@ -563,7 +576,7 @@ export async function generateEquipmentPdf(eq: any, project: any, issuesById: Re
       for (const it of iss) {
         const numTxt = (it.number != null && it.number !== undefined) ? `#${it.number}` : '—'
         const typeTxt = String(it.type || '—')
-        const sourceTxt = String((it as any).__source || (it as any).source || tag || '—')
+        const sourceTxt = issueSource(it, tag)
         const titleTxt = String(it.title || '—')
         const descTxt = htmlToText((it as any).description || (it as any).descriptionHtml || '—')
         const recTxt = htmlToText((it as any).recommendation || (it as any).recommendationText || (it as any).recommendation_text || '—')

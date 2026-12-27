@@ -40,9 +40,9 @@ async function fetchActivityName(activityId: string): Promise<string> {
 // The docs folder tree is fetched once per project and reused for ~30s so a
 // batch export of N issues doesn't refetch it N times.
 const treeCache = new Map<string, { ts: number; flat: Array<{ id: string; name: string; parentId: string | null }> }>()
-async function docsTreeFlat(projectId: string): Promise<Array<{ id: string; name: string; parentId: string | null }>> {
+async function docsTreeFlat(projectId: string, fresh = false): Promise<Array<{ id: string; name: string; parentId: string | null }>> {
   const hit = treeCache.get(projectId)
-  if (hit && Date.now() - hit.ts < 30_000) return hit.flat
+  if (!fresh && hit && Date.now() - hit.ts < 30_000) return hit.flat
   const tree = (await http.get(`/api/projects/${projectId}/docs/folders/tree`)).data
   const flat: Array<{ id: string; name: string; parentId: string | null }> = []
   const walk = (node: any) => {
@@ -58,15 +58,19 @@ async function docsTreeFlat(projectId: string): Promise<Array<{ id: string; name
 
 /** The issue's Azure photo FILES (Photos/Issue/<id>), metadata only. */
 export async function listAzureIssuePhotoFiles(projectId: string, issueId: string): Promise<Array<{ id: string; name: string }>> {
-  if (!projectId || !issueId) return []
+  return listAzureRecordPhotoFiles(projectId, 'Issue', issueId)
+}
+
+async function listAzureRecordPhotoFiles(projectId: string, type: 'Issue' | 'Activity', recordId: string): Promise<Array<{ id: string; name: string }>> {
+  if (!projectId || !recordId) return []
   try {
-    const flat = await docsTreeFlat(projectId)
-    let parentId: string | null = null
-    for (const seg of ['Photos', 'Issue', issueId]) {
-      const f = flat.find((x) => (x.parentId || null) === (parentId || null) && x.name.trim() === seg)
-      if (!f) return []
-      parentId = f.id
-    }
+    // Look again when it's missing: the folder may be newer than the cached tree.
+    const find = (flat: Array<{ id: string; name: string; parentId: string | null }>) =>
+      ['Photos', type, recordId].reduce<string | null | undefined>((parentId, seg) => (parentId === undefined
+        ? undefined
+        : flat.find((x) => (x.parentId || null) === parentId && x.name.trim() === seg)?.id), null)
+    const parentId = find(await docsTreeFlat(projectId)) || find(await docsTreeFlat(projectId, true))
+    if (!parentId) return []
     const filesRes = (await http.get(`/api/projects/${projectId}/docs/files`, { params: { folderId: parentId } })).data
     return (Array.isArray(filesRes?.files) ? filesRes.files : [])
       .filter((f: any) => f && f.status !== 'deleted' && String(f.contentType || '').toLowerCase().startsWith('image/'))
@@ -92,9 +96,9 @@ export async function downloadDocFileDataUrl(projectId: string, fileId: string):
   }
 }
 
-/** Azure docs photos for the issue (Photos/Issue/<id>), as data URLs. */
-async function fetchAzureIssuePhotos(projectId: string, issueId: string, limit = 12): Promise<Array<{ dataUrl: string; fileId: string }>> {
-  const files = await listAzureIssuePhotoFiles(projectId, issueId)
+/** A record's photos from Azure docs (Photos/<type>/<id>), as data URLs. */
+export async function fetchAzureRecordPhotos(projectId: string, type: 'Issue' | 'Activity', recordId: string, limit = 12): Promise<Array<{ dataUrl: string; fileId: string }>> {
+  const files = await listAzureRecordPhotoFiles(projectId, type, recordId)
   const out: Array<{ dataUrl: string; fileId: string }> = []
   for (const f of files.slice(0, limit)) {
     const dataUrl = await downloadDocFileDataUrl(projectId, f.id)
@@ -138,7 +142,7 @@ export async function assembleIssueModelFor(issueLike: any, project: any): Promi
   // Step 2/3 editing lands), then legacy base64 subdocs with their captions.
   const metaBag: any = (issue?.photoMeta && typeof issue.photoMeta === 'object') ? issue.photoMeta : {}
   const photos: Array<{ dataUrl: string; caption?: string }> = []
-  for (const p of await fetchAzureIssuePhotos(projectId, issueId)) {
+  for (const p of await fetchAzureRecordPhotos(projectId, 'Issue', issueId)) {
     photos.push({ dataUrl: p.dataUrl, caption: String(metaBag[p.fileId]?.caption || '') })
   }
   for (const p of (Array.isArray(issue?.photos) ? issue.photos : [])) {

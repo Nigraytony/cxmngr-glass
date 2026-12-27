@@ -29,6 +29,7 @@ const System = require('../models/system')
 const FinalReport = require('../models/finalReport')
 const DocFile = require('../models/docFile')
 const DocFolder = require('../models/docFolder')
+const { docFolderLabels } = require('./docFolderLabels')
 
 function asString(v) {
   return typeof v === 'string' ? v : v == null ? '' : String(v)
@@ -75,7 +76,7 @@ async function fetchDocuments({ projectId, config }) {
   const folderId = asString(config && config.folderId).trim()
   if (folderId && mongoose.Types.ObjectId.isValid(folderId)) {
     const folder = await DocFolder.findById(folderId).select('path name').lean()
-    folderPath = (folder && (folder.path || folder.name)) || ''
+    if (folder) folderPath = (await docFolderLabels(projectId, [folder])).get(String(folder._id)).labelPath
   }
   const rows = files.map((f) => ({
     name: f.originalName || 'Document',

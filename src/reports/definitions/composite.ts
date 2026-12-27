@@ -8,14 +8,18 @@ import { drawCoverPage } from '../core/cover'
 import { drawToc, estimateTocPages, type TocEntry } from '../core/toc'
 import { dateStamp, deliverPdf, deliverPdfBytes, openDeliveryWindow, reportFileName } from '../core/deliver'
 import { normalizePdfText, splitText } from '../core/text'
-import { SANS } from '../core/tokens'
+import { SANS, setColor } from '../core/tokens'
+import { drawCharts, firstRowHeight } from '../core/charts'
+import { withReportTheme } from '../core/themes'
 import { cellValue, columnsForKeys, defaultColumnKeys, ENTITY_COLUMNS, ENTITY_LABELS } from '../data/columns'
 import { fetchEntityRows, type ComposerEntity, type EntityRowsResult } from '../data/fetchRows'
+import { buildCharts, fetchEquipmentProgress, needsProgress, type AnalyticsEntity } from '../data/analytics'
+import { generateRecordPdf, recordId, recordLabel, recordsContext, RECORD_TITLES, type RecordEntity } from './records'
 import http from '../../utils/http'
 
 export type ComposerBlock = {
   id: string
-  type: 'cover' | 'heading' | 'text' | 'pageBreak' | 'summary' | 'table' | 'documents' | 'toc'
+  type: 'cover' | 'heading' | 'text' | 'pageBreak' | 'summary' | 'table' | 'documents' | 'toc' | 'analytics' | 'records'
   // cover
   title?: string
   subtitle?: string
@@ -34,18 +38,28 @@ export type ComposerBlock = {
   // documents
   folderId?: string
   folderPath?: string
+  // analytics
+  charts?: string[]
+  /** Picked chart types by chart key; the chart's own default when missing. */
+  chartTypes?: Record<string, string>
+  // records: individual reports, with the parts to include
+  recordIds?: string[]
+  sections?: Record<string, boolean>
+  photoLimit?: number
 }
 
 export interface CompositeDefinition {
   blocks: ComposerBlock[]
   orientation?: 'portrait' | 'landscape'
+  /** A key from REPORT_THEMES; the standard look when omitted. */
+  theme?: string
 }
 
 /** Fetch each referenced entity once, shared across blocks. */
 async function prefetchEntities(definition: CompositeDefinition, projectId: string): Promise<Map<string, EntityRowsResult>> {
   const entities = [...new Set(
     (definition.blocks || [])
-      .filter((b) => (b.type === 'table' || b.type === 'summary') && b.entity)
+      .filter((b) => ['table', 'summary', 'analytics', 'records'].includes(b.type) && b.entity)
       .map((b) => String(b.entity)),
   )]
   const cache = new Map<string, EntityRowsResult>()
@@ -57,6 +71,27 @@ async function prefetchEntities(definition: CompositeDefinition, projectId: stri
     }
   }))
   return cache
+}
+
+/** A block's title, in the report's heading color. */
+function blockTitle(rd: ReportDoc, title: string, size = 11.5) {
+  const doc = rd.doc
+  doc.setFont(SANS, 'bold'); doc.setFontSize(size)
+  setColor(doc, 'heading')
+  doc.text(normalizePdfText(title), rd.margin, rd.y)
+  setColor(doc, 'text')
+  doc.setFont(SANS, 'normal')
+  rd.y += 6
+}
+
+/** One muted line, for "nothing here" notes. */
+function note(rd: ReportDoc, text: string) {
+  rd.doc.setFont(SANS, 'normal'); rd.doc.setFontSize(9)
+  setColor(rd.doc, 'muted')
+  rd.ensureSpace(6)
+  rd.doc.text(text, rd.margin, rd.y)
+  setColor(rd.doc, 'text')
+  rd.y += 6
 }
 
 /** Say so when data could not be loaded, rather than print an empty table. */
@@ -112,7 +147,12 @@ export interface GenerateCompositeOptions {
   projectId: string
   name: string
   definition: CompositeDefinition
+  /** Called before each individual report, which can take a few seconds. */
+  onProgress?: (n: number, total: number) => void
 }
+
+/** A finished PDF placed into the report; `numbered` ones get the report's page numbers. */
+type InsertedPdf = { bytes: ArrayBuffer | Uint8Array; pages: number; numbered?: boolean }
 
 type FolderFile = { id: string; originalName: string; contentType: string; sizeBytes: number }
 
@@ -128,8 +168,8 @@ function formatBytes(n: number): string {
   return `${(b / (1024 * 1024)).toFixed(1)} MB`
 }
 
-async function fetchFolderFiles(projectId: string, folderId: string): Promise<FolderFile[]> {
-  if (!folderId) return []
+/** The folder's files; null when they can't be loaded. */
+async function fetchFolderFiles(projectId: string, folderId: string): Promise<FolderFile[] | null> {
   try {
     const { data } = await http.get(`/api/projects/${projectId}/docs/files`, { params: { folderId } })
     return (Array.isArray(data?.files) ? data.files : [])
@@ -141,7 +181,7 @@ async function fetchFolderFiles(projectId: string, folderId: string): Promise<Fo
         sizeBytes: Number(f.sizeBytes || 0),
       }))
   } catch (e) {
-    return []
+    return null
   }
 }
 
@@ -159,7 +199,7 @@ async function fetchFileBytes(projectId: string, fileId: string): Promise<ArrayB
   }
 }
 
-type DocsBlockData = { files: FolderFile[]; pdfBytes: ArrayBuffer[]; pdfPages: number }
+type DocsBlockData = { files: FolderFile[] | null; pdfs: InsertedPdf[]; merged: Set<string> }
 
 /**
  * Fetch every documents block's file list AND its PDF bytes up front, so
@@ -173,35 +213,123 @@ async function prefetchDocumentsBlocks(definition: CompositeDefinition, projectI
   const { PDFDocument } = await import('pdf-lib')
   await Promise.all(docBlocks.map(async (b) => {
     const files = await fetchFolderFiles(projectId, String(b.folderId))
-    const pdfBytes: ArrayBuffer[] = []
-    let pdfPages = 0
-    for (const f of files.filter(fileIsPdf)) {
+    const pdfs: InsertedPdf[] = []
+    const merged = new Set<string>()
+    for (const f of (files || []).filter(fileIsPdf)) {
       const bytes = await fetchFileBytes(projectId, f.id)
       if (!bytes) continue
       try {
         const src = await PDFDocument.load(bytes, { ignoreEncryption: true })
-        pdfPages += src.getPageCount()
-        pdfBytes.push(bytes)
+        pdfs.push({ bytes, pages: src.getPageCount() })
+        merged.add(f.id)
       } catch (e) { /* skip unloadable file */ }
     }
-    out.set(b.id, { files, pdfBytes, pdfPages })
+    out.set(b.id, { files, pdfs, merged })
   }))
   return out
 }
+
+type RecordReport = { row: any; label: string; pdf: InsertedPdf | null }
+
+/** Generate the individual reports of every records block, one at a time. */
+async function prefetchRecordBlocks(
+  opts: GenerateCompositeOptions,
+  cache: Map<string, EntityRowsResult>,
+): Promise<Map<string, RecordReport[]>> {
+  const out = new Map<string, RecordReport[]>()
+  const blocks = opts.definition.blocks.filter((b) => b.type === 'records' && b.entity && b.recordIds?.length)
+  if (!blocks.length) return out
+  const { PDFDocument } = await import('pdf-lib')
+  const pending = new Map<string, Promise<EntityRowsResult>>()
+  const ctx = recordsContext(opts.project, opts.projectId, (entity) => {
+    const known = cache.get(entity)
+    if (known) return Promise.resolve(known)
+    if (!pending.has(entity)) pending.set(entity, fetchEntityRows(entity, opts.projectId).catch(() => ({ rows: [], ctx: {}, failed: true })))
+    return pending.get(entity)!
+  })
+  const total = blocks.reduce((n, b) => n + b.recordIds!.length, 0)
+  let done = 0
+  for (const b of blocks) {
+    const entity = b.entity as RecordEntity
+    const rows = new Map((cache.get(entity)?.rows || []).map((r) => [recordId(r), r]))
+    const reports: RecordReport[] = []
+    for (const id of b.recordIds!) {
+      opts.onProgress?.(++done, total)
+      const row = rows.get(id)
+      if (!row) continue // deleted since it was picked
+      let pdf: InsertedPdf | null = null
+      try {
+        const bytes = await generateRecordPdf(ctx, entity, row, b.sections, b.photoLimit)
+        pdf = { bytes, pages: (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount(), numbered: true }
+      } catch (e) {
+        console.error('[custom report] individual report failed', entity, id, e)
+      }
+      reports.push({ row, label: recordLabel(entity, row), pdf })
+    }
+    out.set(b.id, reports)
+  }
+  return out
+}
+
+/** Put finished PDFs into the report after the given pages, and number them. */
+async function insertPdfs(base: ArrayBuffer, inserts: Array<{ afterPage: number; pdfs: InsertedPdf[] }>, marginMm: number): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib')
+  const doc = await PDFDocument.load(base, { ignoreEncryption: true })
+  const numbered = new Set<any>()
+  // Last position first, so earlier positions stay as recorded.
+  for (const ins of [...inserts].sort((a, b) => b.afterPage - a.afterPage)) {
+    let at = ins.afterPage
+    for (const pdf of ins.pdfs) {
+      const src = await PDFDocument.load(pdf.bytes, { ignoreEncryption: true })
+      for (const p of await doc.copyPages(src, src.getPageIndices())) {
+        doc.insertPage(at++, p)
+        if (pdf.numbered) numbered.add(p.node)
+      }
+    }
+  }
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const mm = 72 / 25.4
+  doc.getPages().forEach((page, i) => {
+    if (!numbered.has(page.node)) return
+    const text = `Page ${i + 1}`
+    page.drawText(text, { x: page.getWidth() - marginMm * mm - font.widthOfTextAtSize(text, 8), y: 12 * mm, size: 8, font, color: rgb(100 / 255, 116 / 255, 139 / 255) })
+  })
+  return doc.save()
+}
+
+const entityLabel = (b: ComposerBlock) => ENTITY_LABELS[String(b.entity)] || String(b.entity || '')
+const analyticsTitle = (b: ComposerBlock) => b.title || `${entityLabel(b)} Analytics`
+const recordsTitle = (b: ComposerBlock) => b.title || RECORD_TITLES[b.entity as RecordEntity]
 
 function tocEntryTitle(b: ComposerBlock): string | null {
   if (b.type === 'heading') return String(b.text || 'Heading')
   if (b.type === 'table') return b.title || ENTITY_LABELS[String(b.entity)] || 'Table'
   if (b.type === 'summary') return b.title || `Summary — ${ENTITY_LABELS[String(b.entity)] || b.entity || ''}`
   if (b.type === 'documents') return b.title || 'Documents'
+  if (b.type === 'analytics') return analyticsTitle(b)
+  if (b.type === 'records') return recordsTitle(b)
   return null
 }
 
 export async function generateCompositePdf(opts: GenerateCompositeOptions): Promise<void> {
-  const blocks = Array.isArray(opts.definition?.blocks) ? opts.definition.blocks : []
-  if (!blocks.length) return
+  if (!opts.definition?.blocks?.length) return
+  // The delivery tab must open inside the click, before any await.
   const dlWin = openDeliveryWindow()
+  try {
+    await withReportTheme(opts.definition.theme, () => renderComposite(opts, dlWin))
+  } catch (e) {
+    try { dlWin?.close() } catch (err) { /* already closed */ }
+    throw e
+  }
+}
+
+async function renderComposite(opts: GenerateCompositeOptions, dlWin: Window | null): Promise<void> {
+  const blocks = Array.isArray(opts.definition?.blocks) ? opts.definition.blocks : []
   const cache = await prefetchEntities(opts.definition, opts.projectId)
+  const progress = blocks.some((b) => b.type === 'analytics' && needsProgress(String(b.entity), b.charts))
+    ? await fetchEquipmentProgress(opts.projectId)
+    : null
+  const recordReports = await prefetchRecordBlocks(opts, cache)
   const rd = await ReportDoc.create({
     title: opts.name || 'Custom Report',
     footerLabel: opts.name || 'Custom Report',
@@ -210,16 +338,26 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
   })
   const doc = rd.doc
   const docsCache = await prefetchDocumentsBlocks(opts.definition, opts.projectId)
-  // PDF files from documents blocks merge in AFTER rendering, at the page
-  // each block ended on (the stated order).
-  const pdfInserts: Array<{ afterPage: number; bytesList: ArrayBuffer[] }> = []
+  // Finished PDFs (documents, individual reports) go in after rendering, right
+  // after the page their block ended on; whatever follows starts a new page.
+  const inserts: Array<{ afterPage: number; pdfs: InsertedPdf[] }> = []
+  const insertAfterBlock = (pdfs: InsertedPdf[]) => {
+    if (!pdfs.length) return
+    inserts.push({ afterPage: rd.pageNo, pdfs })
+    insertOffset += pdfs.reduce((n, p) => n + p.pages, 0)
+    startNewPage = true
+  }
+  let startNewPage = false
+  let insertOffset = 0
   // TOC bookkeeping: entries carry FINAL-document page numbers, so every
   // entry is offset by the pages that earlier documents blocks will insert.
   const tocEntries: TocEntry[] = []
-  let insertOffset = 0
   let tocStartPage = 0
   const tocTitles = blocks
-    .map((b) => ({ title: tocEntryTitle(b), indent: b.type === 'heading' && b.level === 2 ? 1 : 0 }))
+    .flatMap((b) => [
+      { title: tocEntryTitle(b), indent: b.type === 'heading' && b.level === 2 ? 1 : 0 },
+      ...(recordReports.get(b.id) || []).map((r) => ({ title: r.label, indent: 1 })),
+    ])
     .filter((t): t is { title: string; indent: number } => !!t.title)
   const pushTocEntry = (b: ComposerBlock) => {
     const title = tocEntryTitle(b)
@@ -236,6 +374,11 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
 
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
+    if (startNewPage) {
+      startNewPage = false
+      // These two start their own page.
+      if (b.type !== 'pageBreak' && b.type !== 'cover') rd.newPage()
+    }
     if (b.type === 'cover') {
       // First-block cover paints over page 1 (its own background); a cover
       // later in the flow gets its own fresh page.
@@ -275,7 +418,9 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
       const lines = splitText(doc, normalizePdfText(String(b.text || '')), rd.contentWidth)
       rd.ensureSpace(lines.length * (size * 0.5) + 6)
       pushTocEntry(b)
+      setColor(doc, 'heading')
       doc.text(lines, rd.margin, rd.y)
+      setColor(doc, 'text')
       rd.y += lines.length * (size * 0.5) + 3
       doc.setFont(SANS, 'normal')
       continue
@@ -298,11 +443,9 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
       const data = cache.get(String(b.entity)) || { rows: [], ctx: {} }
       const defs = ENTITY_COLUMNS[String(b.entity)] || []
       const groupLabel = defs.find((d) => d.key === b.groupBy)?.label || b.groupBy || ''
-      doc.setFont(SANS, 'bold'); doc.setFontSize(11.5)
-      rd.ensureSpace(10)
+      rd.ensureSpace(24)
       pushTocEntry(b)
-      doc.text(normalizePdfText(b.title || `${ENTITY_LABELS[String(b.entity)] || b.entity} by ${groupLabel}`), rd.margin, rd.y)
-      rd.y += 6
+      blockTitle(rd, b.title || `${ENTITY_LABELS[String(b.entity)] || b.entity} by ${groupLabel}`)
       if (data.failed) { drawLoadFailure(rd); continue }
       doc.setFont(SANS, 'normal'); doc.setFontSize(9.5)
       rd.ensureSpace(6)
@@ -325,13 +468,11 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
       continue
     }
     if (b.type === 'documents') {
-      const cached = docsCache.get(b.id) || { files: [], pdfBytes: [], pdfPages: 0 }
+      const cached = docsCache.get(b.id) || { files: [], pdfs: [], merged: new Set<string>() }
       const files = cached.files
-      doc.setFont(SANS, 'bold'); doc.setFontSize(11.5)
-      rd.ensureSpace(10)
+      rd.ensureSpace(24)
       pushTocEntry(b)
-      doc.text(normalizePdfText(b.title || 'Documents'), rd.margin, rd.y)
-      rd.y += 6
+      blockTitle(rd, b.title || 'Documents')
       if (b.folderPath) {
         doc.setFont(SANS, 'normal'); doc.setFontSize(8.5)
         doc.setTextColor(100)
@@ -340,13 +481,10 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
         doc.setTextColor(0)
         rd.y += 5
       }
-      if (!files.length) {
-        doc.setFont(SANS, 'normal'); doc.setFontSize(9)
-        doc.setTextColor(120)
-        rd.ensureSpace(6)
-        doc.text(b.folderId ? 'No documents in the selected folder.' : 'No folder selected.', rd.margin, rd.y)
-        doc.setTextColor(0)
-        rd.y += 6
+      if (!files) {
+        drawLoadFailure(rd)
+      } else if (!files.length) {
+        note(rd, b.folderId ? 'No documents in the selected folder.' : 'No folder selected.')
       } else {
         drawTable(rd, {
           columns: [
@@ -358,35 +496,73 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
           rows: files,
           cellText: (row: any, key) => {
             if (key === 'sizeBytes') return formatBytes(row.sizeBytes)
-            if (key === 'inReport') return fileIsPdf(row) ? 'merged' : 'listed'
+            if (key === 'inReport') return cached.merged.has(row.id) ? 'included' : fileIsPdf(row) ? 'could not be added' : 'listed only'
             return String(row[key] ?? '')
           },
         })
-        if (cached.pdfBytes.length) {
-          pdfInserts.push({ afterPage: doc.getNumberOfPages(), bytesList: cached.pdfBytes })
-          insertOffset += cached.pdfPages
-        }
+        insertAfterBlock(cached.pdfs)
       }
       rd.y += 2
+      continue
+    }
+    if (b.type === 'analytics' && b.entity) {
+      const data = cache.get(String(b.entity)) || { rows: [], ctx: {} }
+      const charts = data.failed ? [] : buildCharts(b.entity as AnalyticsEntity, b.charts || [], data, progress, b.chartTypes)
+      rd.ensureSpace(14 + firstRowHeight(rd, charts))
+      pushTocEntry(b)
+      blockTitle(rd, analyticsTitle(b))
+      if (data.failed) { drawLoadFailure(rd); continue }
+      if (charts.length) drawCharts(rd, charts)
+      else note(rd, 'No charts selected.')
+      continue
+    }
+    if (b.type === 'records' && b.entity) {
+      const reports = recordReports.get(b.id) || []
+      rd.ensureSpace(24)
+      pushTocEntry(b)
+      blockTitle(rd, recordsTitle(b))
+      if (cache.get(String(b.entity))?.failed) { drawLoadFailure(rd); continue }
+      if (!reports.length) { note(rd, 'Nothing selected.'); continue }
+      // An index of what follows. Its page numbers depend on where it ends,
+      // so they are written once it is drawn.
+      const pageCells: Array<{ row: number; x: number; y: number; h: number; pageNumber: number }> = []
+      drawTable(rd, {
+        columns: [
+          { key: 'label', label: entityLabel(b), weight: 4 },
+          { key: 'status', label: 'Status', weight: 1.2 },
+          { key: 'page', label: 'Page', weight: 1 },
+        ],
+        rows: reports,
+        cellText: (r: any, key) => (key === 'label' ? normalizePdfText(r.label) : key === 'status' ? String(r.row.status || '') : r.pdf ? '' : 'Not loaded'),
+        onCellDrawn: (key, row, pos) => { if (key === 'page') pageCells.push({ row, ...pos }) },
+      })
+      const indexPage = rd.pageNo
+      let page = indexPage + insertOffset + 1
+      doc.setFont(SANS, 'normal'); doc.setFontSize(9); setColor(doc, 'text')
+      reports.forEach((r, k) => {
+        if (!r.pdf) return
+        const cell = pageCells.find((c) => c.row === k)
+        if (cell) {
+          doc.setPage(cell.pageNumber)
+          doc.text(String(page), cell.x + 2, cell.y + 4.4)
+        }
+        tocEntries.push({ title: r.label, pageNo: page, linkPageNo: indexPage, indent: 1 })
+        page += r.pdf.pages
+      })
+      doc.setPage(indexPage)
+      insertAfterBlock(reports.flatMap((r) => (r.pdf ? [r.pdf] : [])))
       continue
     }
     if (b.type === 'table' && b.entity) {
       const data = cache.get(String(b.entity)) || { rows: [], ctx: {} }
       const cols = resolveTableColumns(b)
       const rows = tableRowsFor(b, data)
-      doc.setFont(SANS, 'bold'); doc.setFontSize(11.5)
-      rd.ensureSpace(10)
+      rd.ensureSpace(24)
       pushTocEntry(b)
-      doc.text(normalizePdfText(b.title || ENTITY_LABELS[String(b.entity)] || String(b.entity)), rd.margin, rd.y)
-      rd.y += 6
+      blockTitle(rd, b.title || ENTITY_LABELS[String(b.entity)] || String(b.entity))
       if (data.failed) { drawLoadFailure(rd); continue }
       if (!rows.length) {
-        doc.setFont(SANS, 'normal'); doc.setFontSize(9)
-        doc.setTextColor(120)
-        rd.ensureSpace(6)
-        doc.text('No rows.', rd.margin, rd.y)
-        doc.setTextColor(0)
-        rd.y += 6
+        note(rd, 'No rows.')
       } else {
         const byKey = new Map(cols.map((c) => [c.key, c]))
         drawTable(rd, {
@@ -420,40 +596,10 @@ export async function generateCompositePdf(opts: GenerateCompositeOptions): Prom
   }
 
   const fname = reportFileName([String(opts.project?.name || ''), opts.name || 'custom-report'])
-  if (!pdfInserts.length) {
-    deliverPdf(rd.finish(), fname, dlWin)
-    return
-  }
-
-  // Merge each documents block's (prefetched) PDF files in at its recorded
-  // position. Process inserts in DESCENDING page order so earlier
-  // insertions don't shift the positions still to be processed.
-  let bytes = rd.output()
-  const { PDFDocument } = await import('pdf-lib')
-  for (const ins of [...pdfInserts].sort((a, b) => b.afterPage - a.afterPage)) {
-    const base = await PDFDocument.load(bytes, { ignoreEncryption: true })
-    let at = Math.min(ins.afterPage, base.getPageCount())
-    let changed = false
-    for (const buf of ins.bytesList) {
-      try {
-        const src = await PDFDocument.load(buf, { ignoreEncryption: true })
-        const pages = await base.copyPages(src, src.getPageIndices())
-        for (const p of pages) {
-          if (at >= base.getPageCount()) base.addPage(p)
-          else base.insertPage(at, p)
-          at++
-        }
-        changed = true
-      } catch (e) {
-        /* skip unmergeable file */
-      }
-    }
-    if (changed) {
-      const out = await base.save()
-      bytes = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer
-    }
-  }
-  deliverPdfBytes(bytes, fname, dlWin)
+  // Print the page numbers of the finished report, as the contents page does.
+  rd.pageNumberOf = (p) => p + inserts.filter((ins) => ins.afterPage < p).reduce((n, ins) => n + ins.pdfs.reduce((a, x) => a + x.pages, 0), 0)
+  if (!inserts.length) deliverPdf(rd.finish(), fname, dlWin)
+  else deliverPdfBytes(await insertPdfs(rd.output(), inserts, rd.margin), fname, dlWin)
 }
 
 /** Export every table block as a sheet in one XLSX workbook. */

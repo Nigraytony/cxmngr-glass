@@ -16,6 +16,7 @@ const { validateFolderName, validateFilename } = require('../utils/docsValidatio
 const { generateBlobSasUrl, blobExists, deleteBlob, diagnoseStorageConfig } = require('../utils/blobSas')
 const { getDocsAllowedContentTypes, getDocsMaxSizeBytes } = require('../config/docs')
 const { rateLimit } = require('../middleware/rateLimit')
+const { docFolderLabels } = require('../utils/docFolderLabels')
 const { isOfficeDoc, convertOfficeDocToPdfBlob } = require('../utils/docsPreview')
 
 function asString(v) {
@@ -221,11 +222,12 @@ async function loadFile(req, res, next) {
   }
 }
 
-function buildTree(folders) {
+function buildTree(folders, labels) {
   const nodes = new Map()
   for (const f of folders) {
     const id = String(f._id)
-    nodes.set(id, { id, name: f.name, path: f.path, parentId: f.parentId ? String(f.parentId) : null, children: [] })
+    // `label` is for people; `name` is what the app looks folders up by.
+    nodes.set(id, { id, name: f.name, path: f.path, ...labels.get(id), parentId: f.parentId ? String(f.parentId) : null, children: [] })
   }
 
   const childrenByParent = new Map()
@@ -242,9 +244,9 @@ function buildTree(folders) {
   function attach(parentKey, out) {
     const ids = childrenByParent.get(parentKey) || []
     ids.sort((a, b) => {
-      const an = nodes.get(a)?.name || ''
-      const bn = nodes.get(b)?.name || ''
-      const c = an.localeCompare(bn, undefined, { sensitivity: 'base' })
+      const an = nodes.get(a)?.label || ''
+      const bn = nodes.get(b)?.label || ''
+      const c = an.localeCompare(bn, undefined, { sensitivity: 'base', numeric: true })
       if (c !== 0) return c
       return a.localeCompare(b)
     })
@@ -281,7 +283,7 @@ router.get(
       const folders = await DocFolder.find(includeDeleted ? { projectId } : { projectId, deletedAt: null })
         .select('name path parentId')
         .lean()
-      return res.json({ root: buildTree(folders) })
+      return res.json({ root: buildTree(folders, await docFolderLabels(projectId, folders)) })
     } catch (e) {
       return res.status(500).json({ error: 'Failed to load folder tree' })
     }
@@ -595,6 +597,7 @@ router.get(
         ? await DocFolder.find({ projectId, _id: { $in: folderIds } }).select('_id path name deletedAt').lean()
         : []
       const folderById = new Map(folderRows.map((r) => [String(r._id), r]))
+      const labels = await docFolderLabels(projectId, folderRows)
 
       return res.json({
         files: files.map((f) => ({
@@ -605,6 +608,7 @@ router.get(
             if (!row || row.deletedAt) return undefined
             return asString(row.path) || asString(row.name) || undefined
           })(),
+          folderLabel: labels.get(String(f.folderId || ''))?.labelPath,
           originalName: f.originalName,
           contentType: f.contentType,
           sizeBytes: f.sizeBytes,

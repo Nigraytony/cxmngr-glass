@@ -4,6 +4,8 @@
 // both consume this model so the two outputs can't drift. Sections whose data
 // is missing are omitted by the renderers, never printed empty.
 
+import { dateOnlyToLocal, formatDateOnly } from '../../core/dates'
+
 export type SeverityBucket = 'High' | 'Medium' | 'Low'
 
 export interface SessionBullet {
@@ -163,13 +165,13 @@ function deriveReportId(activity: any): string {
 }
 
 function fmtLongDate(d: any): string {
-  const dt = d ? new Date(d) : null
+  const dt = dateOnlyToLocal(d)
   if (!dt || isNaN(dt.getTime())) return ''
   return dt.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
 }
 
 function fmtShortDate(d: any): string {
-  const dt = d ? new Date(d) : null
+  const dt = dateOnlyToLocal(d)
   if (!dt || isNaN(dt.getTime())) return ''
   return dt.toLocaleDateString('en-US')
 }
@@ -433,7 +435,7 @@ export function assembleActivityReportModel(input: ActivityReportInput): Activit
       source,
       i?.dateFound ? `Raised ${fmtShortDate(i.dateFound) || String(i.dateFound)}` : '',
       i?.assignedTo ? `Resp. ${i.assignedTo}` : '',
-      i?.dueDate ? `Due ${i.dueDate}` : '',
+      i?.dueDate ? `Due ${formatDateOnly(i.dueDate)}` : '',
     ].filter(Boolean)
     normalized.push({
       number: String(i?.number ?? ''),
@@ -471,7 +473,7 @@ export function assembleActivityReportModel(input: ActivityReportInput): Activit
     high: issues.filter(i => i.severity === 'High').length,
     medium: issues.filter(i => i.severity === 'Medium').length,
     low: issues.filter(i => i.severity === 'Low').length,
-    fromWalk: issues.length - fromChecklists,
+    fromWalk: issues.filter(i => i.metaLine.toLowerCase().startsWith('site walk')).length,
     fromChecklists,
   }
 

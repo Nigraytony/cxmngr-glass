@@ -2527,7 +2527,10 @@ import { confirm as inlineConfirm } from '../../utils/confirm'
 import IssuesTable from '../../components/IssuesTable.vue'
 import IssueForm from '../../components/IssueForm.vue'
 import ReportSettingsDialog from '../../reports/components/ReportSettingsDialog.vue'
-import { defaultReportSettings, enabledSectionKeys, normalizeReportSettings, sectionEnabled, type ReportSettings, type SectionDef } from '../../reports/core/settings'
+import { defaultReportSettings, enabledSectionKeys, normalizeReportSettings, sectionEnabled, type ReportSettings } from '../../reports/core/settings'
+import { ACTIVITY_REPORT_SECTIONS } from '../../reports/definitions/sections'
+import { activityReportScope } from '../../reports/definitions/activity/gather'
+import { fetchAzureRecordPhotos } from '../../reports/definitions/issue/report'
 import { deliverBlob, deliverPdfBytes } from '../../reports/core/deliver'
 import { useIssuesStore } from '../../stores/issues'
 import { useActionsStore } from '../../stores/actions'
@@ -2626,16 +2629,6 @@ const pendingCreatedId = ref<string | null>(null)
 // appendix and defaults OFF — full spec sheets no longer belong in the core
 // report. 'info'/'actions' remain for legacy persisted settings and the DOCX
 // export, which still renders the old section layout.
-const ACTIVITY_REPORT_SECTIONS: SectionDef[] = [
-  { key: 'info', label: 'Info (Word export)' },
-  { key: 'description', label: 'Meeting Minutes' },
-  { key: 'photos', label: 'Photo Log' },
-  { key: 'equipmentList', label: 'Equipment Status' },
-  { key: 'actions', label: 'Actions (Word export)' },
-  { key: 'issues', label: 'Issues Log' },
-  { key: 'equipmentReports', label: 'Equipment Reports (Appendix)', enabled: false },
-  { key: 'attachments', label: 'Attachments' },
-]
 const ACTIVITY_REPORT_DEFAULTS = { toc: false, cover: { title: 'Activity Report' } }
 const activityReport = ref<ReportSettings>(defaultReportSettings(ACTIVITY_REPORT_SECTIONS, ACTIVITY_REPORT_DEFAULTS))
 const showActivityReportDialog = ref(false)
@@ -3827,58 +3820,13 @@ async function gatherActivityReportModel(opts?: { qaOnly?: boolean }): Promise<n
     // ---- issues per the scope rule: directly linked + open on scoped equipment
     try { if (pid && !issuesLoaded.value) { await issuesStore.fetchIssues(pid); issuesLoaded.value = true } } catch (e) { /* ignore */ }
     const allIssues: any[] = Array.isArray(issuesStore.issues) ? issuesStore.issues : []
-    const directIds = new Set<string>((Array.isArray((form as any).issues) ? (form as any).issues : []).map((v: any) => String((v as any)?.id || (v as any)?._id || v)))
-    const scopeTags = new Set(equipment.map((e: any) => String(e?.tag || '').toLowerCase()).filter(Boolean))
-    const eqIssueIds = new Set<string>()
-    for (const eq of equipment) {
-      const collect = (list: any) => { for (const ref of (Array.isArray(list) ? list : [])) { const idv = String((ref as any)?.id || (ref as any)?._id || ref || ''); if (idv) eqIssueIds.add(idv) } }
-      collect((eq as any)?.issues)
-      for (const t of (Array.isArray((eq as any)?.functionalTests) ? (eq as any).functionalTests : [])) collect((t as any)?.issues)
-      for (const s of (Array.isArray((eq as any)?.checklists) ? (eq as any).checklists : [])) collect((s as any)?.issues)
-      for (const cp of (Array.isArray((eq as any)?.components) ? (eq as any).components : [])) collect((cp as any)?.issues)
-    }
-    const scopedIssues = allIssues.filter((it: any) => {
-      const iid = String((it as any)?.id || (it as any)?._id || '')
-      if (directIds.has(iid)) return true
-      if (String((it as any)?.activityId || '') === activityIdStr) { directIds.add(iid); return true }
-      const open = !['closed', 'cancelled'].includes(String((it as any)?.status || '').toLowerCase())
-      if (!open) return false
-      if (eqIssueIds.has(iid)) return true
-      return scopeTags.has(String((it as any)?.tag || '').toLowerCase())
+    // ---- photos (Azure docs folder + legacy base64), with photoMeta
+    const { scopedIssues, directIds, reportPhotos } = activityReportScope({
+      activity: { ...form, id: activityIdStr },
+      equipment,
+      allIssues,
+      azurePhotos: await fetchAzureRecordPhotos(pid, 'Activity', activityIdStr, 60),
     })
-
-    // ---- photos (Azure docs folder + legacy base64), with photoMeta ------
-    // (caption / equipment tags / issue links / cover flag / include flag)
-    const photoCap = 60
-    const issueNoById = new Map<string, string>()
-    for (const it of allIssues) { const iid = String((it as any)?.id || (it as any)?._id || ''); if (iid) issueNoById.set(iid, String((it as any)?.number ?? '')) }
-    const metaBag: any = (form as any).photoMeta && typeof (form as any).photoMeta === 'object' ? (form as any).photoMeta : {}
-    type ReportPhoto = { dataUrl: string; caption?: string; tags?: string[]; issueRefs?: string[]; isCover?: boolean }
-    const reportPhotos: ReportPhoto[] = []
-    const pushPhoto = (dataUrl: string, meta: any) => {
-      if (!dataUrl || meta?.includeInReport === false) return
-      const issueRefs = (Array.isArray(meta?.issueIds) ? meta.issueIds : [])
-        .map((iid: any) => issueNoById.get(String((iid as any)?.id || (iid as any)?._id || iid)) || '')
-        .filter(Boolean)
-        .map((n: string) => `#${n}`)
-      reportPhotos.push({
-        dataUrl,
-        caption: String(meta?.caption || ''),
-        tags: (Array.isArray(meta?.equipmentTags) ? meta.equipmentTags : []).map((t: any) => String(t)).filter(Boolean),
-        issueRefs,
-        isCover: meta?.isCover === true,
-      })
-    }
-    try {
-      for (const p of await fetchActivityAzurePhotos(photoCap)) pushPhoto(p.dataUrl, metaBag[p.fileId] || {})
-    } catch (e) { /* ignore */ }
-    for (const p of (Array.isArray((form as any).photos) ? (form as any).photos : [])) {
-      if (reportPhotos.length >= photoCap) break
-      const src = (p as any)?.data || (p as any)?.url
-      if (src) pushPhoto(String(src), p)
-    }
-    // Cover-flagged photo first (it becomes the hero), then issue-linked, then the rest.
-    reportPhotos.sort((a, b) => Number(!!b.isCover) - Number(!!a.isCover) || Number(!!(b.issueRefs && b.issueRefs.length)) - Number(!!(a.issueRefs && a.issueRefs.length)))
 
     // ---- standalone Pre-issue QA workflow (its own button; a review panel,
     // not a gate — report generation skips this entirely) -------------------
@@ -3985,56 +3933,6 @@ function getEquipAttr(eq: any, key: string): string {
     if (eq.attributes[key]) return String(eq.attributes[key])
   }
   return '—'
-}
-
-// Activity photos are stored in Azure Blob via AzurePhotosPanel (docs folder
-// Photos/Activity/<id>), NOT the legacy base64 activity.photos[] the reports used
-// to read. Fetch them from the docs API; fileId keys into activity.photoMeta
-// (caption/tags/issue links/cover flag — Stage 2).
-async function fetchActivityAzurePhotos(limit: number): Promise<Array<{ dataUrl: string; fileId: string; name: string }>> {
-  const pid = String(form.projectId || projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || '')
-  const aid = String(id.value || '')
-  if (!pid || !aid || limit <= 0) return []
-  try {
-    // Locate the docs folder Photos / Activity / <id>.
-    const tree = (await http.get(`/api/projects/${pid}/docs/folders/tree`)).data
-    const flat: Array<{ id: string; name: string; parentId: string | null }> = []
-    const walk = (node: any) => {
-      for (const c of (Array.isArray(node?.children) ? node.children : [])) {
-        if (c && c.id) flat.push({ id: String(c.id), name: String(c.name || ''), parentId: c.parentId ? String(c.parentId) : null })
-        walk(c)
-      }
-    }
-    walk(tree?.root)
-    let parentId: string | null = null
-    for (const seg of ['Photos', 'Activity', aid]) {
-      const f = flat.find((x) => (x.parentId || null) === (parentId || null) && x.name.trim() === seg)
-      if (!f) return [] // no photos folder for this activity
-      parentId = f.id
-    }
-    // List image files in the folder.
-    const filesRes = (await http.get(`/api/projects/${pid}/docs/files`, { params: { folderId: parentId } })).data
-    const files = (Array.isArray(filesRes?.files) ? filesRes.files : [])
-      .filter((f: any) => f && f.status !== 'deleted' && String(f.contentType || '').toLowerCase().startsWith('image/'))
-    // Download each (SAS) as a data URL, respecting the report's photo limit.
-    const out: Array<{ dataUrl: string; fileId: string; name: string }> = []
-    for (const f of files.slice(0, Math.max(0, limit))) {
-      try {
-        const { downloadUrl } = (await http.get(`/api/projects/${pid}/docs/files/${f.id}/download-url`)).data
-        const blob = (await axios.get(downloadUrl, { responseType: 'blob', withCredentials: false })).data
-        const dataUrl: string = await new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(String(reader.result || ''))
-          reader.onerror = () => reject(reader.error || new Error('read failed'))
-          reader.readAsDataURL(blob)
-        })
-        if (dataUrl) out.push({ dataUrl, fileId: String(f.id), name: String(f.name || '') })
-      } catch (_) { /* skip this photo */ }
-    }
-    return out
-  } catch (_) {
-    return []
-  }
 }
 
 // Editable Microsoft Word (.docx) export — consumes the SAME view-model as

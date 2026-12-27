@@ -60,4 +60,17 @@ describe('List rows used by reports', function () {
     }
     assert.strictEqual((await rows('equipment'))[0].attributes[0].value, 'ZF900')
   })
+
+  it('counts progress from real checklist items and tests only', async () => {
+    await ok('post', '/api/equipment', { projectId, tag: 'B-1', title: 'Boiler', type: 'boiler' })
+    await ok('post', '/api/equipment', {
+      projectId, tag: 'B-2', title: 'Boiler', type: 'boiler',
+      checklists: [{ number: 1, title: 'C', questions: [{ number: 1, question_text: 'a', done: true }, { number: 2, question_text: 'b' }] }],
+      functionalTests: [{ number: 1, name: 'F', pass: true }, { number: 2, name: 'G' }],
+    })
+    const a = await ok('get', `/api/equipment/analytics?projectId=${projectId}`)
+    assert.deepStrictEqual(a.checklistProgress, { answeredQuestions: 1, totalQuestions: 2, pct: 50 })
+    assert.strictEqual(a.fptProgress.totalTests, 2)
+    assert.strictEqual(a.fptProgress.passTests, 1)
+  })
 })

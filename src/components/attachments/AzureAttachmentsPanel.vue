@@ -6,7 +6,7 @@
           Files
         </div>
         <div class="text-white/60 text-xs truncate">
-          Stored in project documents: Attachments / {{ entityType }} / {{ safeEntityId || '—' }}
+          Stored in project documents: Attachments / {{ entityType }}
         </div>
       </div>
 

@@ -5,6 +5,8 @@ type DocFolderNode = {
   id: string | null
   name: string
   path?: string
+  label?: string
+  isRecord?: boolean
   parentId?: string | null
   children?: DocFolderNode[]
 }
@@ -64,13 +66,16 @@ function del() { emit('delete', props.node) }
         :class="selectedId === String(node.id) ? 'bg-white/10 border border-white/10' : ''"
         @click="select"
       >
-        <span class="inline-flex items-center gap-1 min-w-0">
+        <span class="flex items-center gap-1 min-w-0">
           <span class="text-white/70">📁</span>
-          <span class="truncate">{{ node.name }}</span>
+          <span
+            class="truncate"
+            :title="node.label || node.name"
+          >{{ node.label || node.name }}</span>
         </span>
       </button>
 
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1 shrink-0">
         <button
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
@@ -79,7 +84,9 @@ function del() { emit('delete', props.node) }
         >
           +
         </button>
+        <!-- A record finds its own folder by name and place, so those stay put. -->
         <button
+          v-if="!node.isRecord"
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="Rename"
@@ -88,6 +95,7 @@ function del() { emit('delete', props.node) }
           ✎
         </button>
         <button
+          v-if="!node.isRecord"
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="Move"
