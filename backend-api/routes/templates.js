@@ -1008,7 +1008,7 @@ router.delete('/:id/attachments/:index', auth, requireNotDisabled('uploads'), re
     rec.attachments = arr;
     await rec.save();
 
-    tryDeleteLocalUpload({ url: removed && removed.url, prefix: 'templates' })
+    tryDeleteLocalUpload({ url: removed && removed.url, prefix: `templates/${req.params.id}` })
     res.status(200).send(toPlainTemplate(rec));
   } catch (error) {
     console.error('[templates] remove attachment error', error);

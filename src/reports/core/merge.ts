@@ -2,6 +2,8 @@
 // Lifted from equipmentReport.ts; ActivityEdit's ~10 inline copies migrate
 // here in Phase 2/3.
 
+import { fetchFile } from '../../utils/storedFile'
+
 function isPdfAttachment(a: any): boolean {
   const type = String(a?.type || '').toLowerCase()
   const name = String(a?.filename || a?.url || '').toLowerCase()
@@ -22,7 +24,7 @@ async function attachmentPdfBytes(a: any): Promise<ArrayBuffer | null> {
   }
   const url = String(a?.url || '')
   if (!url) return null
-  const res = await fetch(url, { credentials: 'include' })
+  const res = await fetchFile(url, { credentials: 'include' })
   if (!res.ok) return null
   return res.arrayBuffer()
 }

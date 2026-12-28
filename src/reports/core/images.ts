@@ -1,6 +1,8 @@
 // Image loading/conversion helpers for jsPDF reports. Lifted from the most
 // complete of the previously copy-pasted versions (equipmentReport.ts).
 
+import { fetchFile } from '../../utils/storedFile'
+
 export type ImageFormat = 'JPEG' | 'PNG' | 'WEBP' | 'GIF' | 'SVG'
 
 export type LoadedImage = {
@@ -75,7 +77,7 @@ export async function loadImage(src?: string): Promise<LoadedImage> {
       }
       if (!dataUrl) dataUrl = src
     } else {
-      const res = await fetch(src)
+      const res = await fetchFile(src)
       if (!res.ok) return {}
       const blob = await res.blob()
       const rawDataUrl: string = await new Promise(resolve => {
@@ -126,7 +128,7 @@ export async function loadPhoto(src?: string, opts: { maxEdge?: number; quality?
     // Normalize to a data URL first (remote fetches avoid canvas CORS taint).
     let dataUrl = src
     if (!src.startsWith('data:')) {
-      const res = await fetch(src)
+      const res = await fetchFile(src)
       if (!res.ok) return {}
       const blob = await res.blob()
       dataUrl = await new Promise<string>(resolve => {

@@ -226,8 +226,8 @@ app.use((req, res, next) => {
 // CSRF double-submit protection (skips webhook route)
 app.use(ensureCsrfCookieAndProtect);
 
-// Serve uploaded files (local storage)
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Older attachments on this server's disk (signed-in project members only)
+app.use('/uploads', require('./routes/uploads'));
 
 // Routes
 app.get('/api/', (req, res) => {

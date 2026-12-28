@@ -692,7 +692,7 @@ router.delete('/:id/attachments/:index', auth, requireNotDisabled('uploads'), re
     await space.save();
 
     // Best-effort delete local file (only if under /uploads/spaces/)
-    tryDeleteLocalUpload({ url: removed ? String(removed) : '', prefix: 'spaces' })
+    tryDeleteLocalUpload({ url: removed ? String(removed) : '', prefix: `spaces/${req.params.id}` })
 
     return res.status(200).send(space);
   } catch (error) {

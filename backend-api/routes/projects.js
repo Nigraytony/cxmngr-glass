@@ -1657,13 +1657,27 @@ router.put('/:id/roles/:roleId', auth, requireObjectIdParam('id'), requireObject
     const added = (Array.isArray(permissions) ? permissions : []).filter((perm) => !(before.permissions || []).includes(String(perm)))
     const problem = await grantProblem(req.user, project, { role: isFullAccessRole(before.name) ? before.name : name, permissions: added })
     if (problem) return res.status(403).send({ error: problem })
+    // The role's own changes reach everyone on it; permissions someone was given
+    // or refused individually stay as they are.
+    const roleName = String(before.name).trim().toLowerCase()
+    const removed = Array.isArray(permissions) ? (before.permissions || []).filter((perm) => !permissions.map(String).includes(perm)) : []
+    const members = []
+    for (const member of (added.length || removed.length) ? project.team : []) {
+      if (String(member.role || '').trim().toLowerCase() !== roleName) continue
+      const own = [...(member.permissions || [])]
+      const next = [...new Set([...own.filter((perm) => !removed.includes(perm)), ...added.map(String)])]
+      if (next.length === own.length && next.every((perm) => own.includes(perm))) continue
+      member.permissions = next
+      member.updatedAt = new Date()
+      members.push({ _id: member._id, email: member.email, permissions: next })
+    }
     if (typeof name !== 'undefined') project.roleTemplates[idx].name = String(name || project.roleTemplates[idx].name).trim();
     if (typeof description !== 'undefined') project.roleTemplates[idx].description = description ? String(description) : '';
     if (typeof permissions !== 'undefined') project.roleTemplates[idx].permissions = Array.isArray(permissions) ? permissions.map(String) : [];
     project.roleTemplates[idx].updatedAt = new Date();
 
     await project.save();
-    return res.status(200).send({ roleTemplate: project.roleTemplates[idx] });
+    return res.status(200).send({ roleTemplate: project.roleTemplates[idx], members });
   } catch (err) {
     console.error('update project role template error', err);
     return res.status(500).send({ error: 'Failed to update role template' });
