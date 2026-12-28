@@ -28,6 +28,7 @@ describe('agent steps', function () {
     const s = buildStep('list_equipment', { success: true, count: 7, records: [{ _id: 'a1', tag: 'AHU-1' }] }, {})
     assert.strictEqual(s.kind, 'read')
     assert.strictEqual(s.count, 7)
+    assert.strictEqual(s.name, '')
     assert.deepStrictEqual(s.targets, [])
   })
 
@@ -51,6 +52,12 @@ describe('agent steps', function () {
   it('survives a round trip through history, links included', function () {
     const s = buildStep('create_equipment', { success: true, record: { _id: ID, tag: 'AHU-1' } }, { tag: 'AHU-1' })
     assert.deepStrictEqual(stepsFromStorage(stepsForStorage([s])), [s])
+  })
+
+  it('drops the name "false" saved with older lookups', function () {
+    const [s] = stepsFromStorage([{ tool: 'list_equipment', name: 'false', success: true, count: 7, targets: [] }])
+    assert.strictEqual(s.name, '')
+    assert.strictEqual(s.count, 7)
   })
 
   it('reads history saved before steps had targets', function () {

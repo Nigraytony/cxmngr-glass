@@ -341,8 +341,8 @@
         </div>
       </section>
 
-      <!-- AI AGENT: what it does, shown with an example conversation. Replace the
-           example with a real screenshot when there is one. -->
+      <!-- AI AGENT: what it does, shown with a real conversation (shortened,
+           project name left out). -->
       <section
         id="agent"
         class="relative isolate overflow-hidden bg-slate-950 pb-20 pt-8 text-slate-100 md:pb-28 md:pt-12"
@@ -386,21 +386,30 @@
             <figure class="rounded-3xl border border-white/15 bg-white/5 p-4 shadow-[0_28px_70px_rgba(2,6,23,0.6)] backdrop-blur-xl sm:p-6">
               <div class="space-y-4 text-sm">
                 <p class="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-sky-700 px-4 py-2.5 text-white">
-                  Add 5 pumps from the hydronic pump template, HWP-1 to HWP-5, and give each one a startup functional test.
+                  Create an AHU-0 Template with 10 attributes, 5 components, 3 checklists (no more than 10 questions each). It needs to have functional tests for points verification, equipment start/stop, occupied heating, occupied cooling, duct static pressure control, and safeties.
                 </p>
-                <div class="max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-slate-900/80 px-4 py-3">
-                  <p class="text-xs font-medium text-slate-300">
-                    2 of 3 steps done
+                <div class="w-fit max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-slate-900/80 px-4 py-3">
+                  <p class="text-slate-200">
+                    Created and verified <strong class="font-semibold text-white">AHU-0 Template</strong>. It has <strong class="font-semibold text-white">10 attributes</strong>, <strong class="font-semibold text-white">5 components</strong>, <strong class="font-semibold text-white">3 checklists</strong>, and <strong class="font-semibold text-white">6 functional performance tests</strong>.
                   </p>
-                  <ul class="mt-2 space-y-1.5 text-slate-200">
-                    <li><span class="mr-2 text-emerald-400">✓</span>Find the hydronic pump template</li>
-                    <li><span class="mr-2 text-emerald-400">✓</span>Create HWP-1 to HWP-5</li>
-                    <li><span class="mr-2 text-sky-300">●</span>Add a startup functional test to each</li>
-                  </ul>
+                  <p class="mt-2 text-xs text-slate-400">
+                    Created 1 template · 3 checklist sections added · 6 functional tests added
+                  </p>
+                </div>
+                <p class="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-sky-700 px-4 py-2.5 text-white">
+                  Now create AHU-1 to AHU-5 from this template
+                </p>
+                <div class="w-fit max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-slate-900/80 px-4 py-3">
+                  <p class="text-slate-200">
+                    Created <strong class="font-semibold text-white">AHU-1, AHU-2, AHU-3, AHU-4, and AHU-5</strong> from the <strong class="font-semibold text-white">AHU-0 Template</strong>.
+                  </p>
+                  <p class="mt-2 text-xs text-slate-400">
+                    Created 5 equipment items
+                  </p>
                 </div>
               </div>
               <figcaption class="mt-4 text-center text-xs text-slate-400">
-                Example conversation
+                From a real project, shortened
               </figcaption>
             </figure>
           </div>

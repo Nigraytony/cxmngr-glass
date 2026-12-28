@@ -137,7 +137,7 @@ function buildStep(toolName, result, input) {
     targets,
     detail: stepDetail(toolName, result, input),
     name: success
-      ? asString((result && result.name) || (targets.length === 1 && targets[0].name))
+      ? asString((result && result.name) || (targets.length === 1 ? targets[0].name : ''))
       : asString(asked).slice(0, 120),
     count: result && result.count != null ? result.count : null,
     error: success ? '' : asString((result && result.error) || 'Tool failed'),
@@ -162,6 +162,8 @@ function stepsForStorage(steps) {
 function stepsFromStorage(stored) {
   return (stored || []).map((s) => presentStep({
     ...s,
+    // Lookups were once saved with the name "false".
+    name: s.name === 'false' ? '' : s.name,
     recordType: s.recordType || recordTypeOf(s.tool),
     targets: s.targets && s.targets.length ? s.targets : (s.id ? [{ id: s.id, name: s.name || '' }] : []),
   }))
