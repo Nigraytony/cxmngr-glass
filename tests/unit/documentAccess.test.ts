@@ -1,0 +1,49 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import AzureAttachmentsPanel from '../../src/components/attachments/AzureAttachmentsPanel.vue'
+import AzurePhotosPanel from '../../src/components/photos/AzurePhotosPanel.vue'
+import { useAuthStore } from '../../src/stores/auth'
+import { useDocumentsStore } from '../../src/stores/documents'
+import { useProjectStore } from '../../src/stores/project'
+
+const file = { id: 'f1', originalName: 'a.png', contentType: 'image/png', sizeBytes: 5, status: 'ready' }
+
+async function open(panel: any, role: string, hasFolder: boolean) {
+  useAuthStore().$patch({ user: { _id: 'u1', email: 'm@example.com' } } as any)
+  const project = { id: 'p1', _id: 'p1', team: [{ _id: 'u1', role, permissions: ['issues.read'] }] }
+  useProjectStore().$patch({ currentProjectId: 'p1', projects: [project], currentProject: project } as any)
+  const docs = useDocumentsStore()
+  const node = (id: string, name: string, parentId: string | null, children: any[] = []) => ({ id, name, parentId, children })
+  const tree = ['Photos', 'Attachments'].map((k) => node(k, k, null, [node(`${k}2`, 'Issue', k, [node(`${k}3`, 'i1', `${k}2`)])]))
+  docs.fetchFoldersTree = vi.fn(async () => { docs.foldersRoot = node('', '/', null, hasFolder ? tree : []) as any })
+  docs.createFolder = vi.fn(async () => ({ id: 'new' })) as any
+  docs.fetchFiles = vi.fn(async (_p: string, id: string) => { docs.files = (id ? [file] : []) as any })
+  docs.getPreviewUrl = vi.fn(async () => ({ previewUrl: 'x' })) as any
+  docs.files = [{ ...file, id: 'other', originalName: 'another-record.png' }] as any
+  const w = mount(panel, { props: { projectId: 'p1', entityType: 'Issue', entityId: 'i1' }, global: { stubs: { Modal: true } } })
+  await flushPromises()
+  return { html: w.html(), docs }
+}
+
+describe.each([['photos', AzurePhotosPanel], ['attachments', AzureAttachmentsPanel]])('the %s of a record', (_n, panel) => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('can be viewed but not changed by a contractor', async () => {
+    const { html, docs } = await open(panel, 'Mechanical Contractor', true)
+    expect(docs.files.map((f) => f.id)).toEqual(['f1'])
+    expect(html).toContain('a.png')
+    expect(html).not.toMatch(/Upload|Delete|Rename/)
+  })
+  it('shows an empty list when nothing was added, without trying to add a folder', async () => {
+    const { html, docs } = await open(panel, 'Mechanical Contractor', false)
+    expect(docs.createFolder).not.toHaveBeenCalled()
+    expect(docs.files).toEqual([])
+    expect(html).toMatch(/No (photos|files) uploaded yet/)
+  })
+  it('can be changed by the CxA', async () => {
+    const { html } = await open(panel, 'CxA', true)
+    expect(html).toMatch(/Upload/)
+    expect(html).toMatch(/Delete/)
+  })
+})

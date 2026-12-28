@@ -48,6 +48,7 @@
         </div>
 
         <DocumentUploader
+          v-if="canAdd"
           :upload="uploadOne"
           button-label="Upload Files"
           :accept="accept"
@@ -180,6 +181,7 @@
                   ⬇
                 </button>
                 <button
+                  v-if="canChange"
                   type="button"
                   class="w-8 h-8 grid place-items-center rounded-lg bg-white/6 hover:bg-white/10 text-white border border-white/10"
                   title="Rename"
@@ -191,6 +193,7 @@
                   ✎
                 </button>
                 <button
+                  v-if="canDelete"
                   type="button"
                   class="w-8 h-8 grid place-items-center rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-200 border border-red-500/30"
                   title="Delete"
@@ -318,6 +321,7 @@ import DocumentUploader from '../DocumentUploader.vue'
 import Modal from '../Modal.vue'
 import { useUiStore } from '../../stores/ui'
 import { confirm } from '../../utils/confirm'
+import { useDocumentAccess } from '../../utils/documentAccess'
 
 const props = defineProps<{
   projectId: string
@@ -333,6 +337,7 @@ const emit = defineEmits<{
 
 const ui = useUiStore()
 const documents = useDocumentsStore()
+const { canAdd, canChange, canDelete } = useDocumentAccess()
 
 const accept = computed(() => props.accept || '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,image/*,application/zip')
 
@@ -382,6 +387,8 @@ async function ensureFolder() {
   const segments = ['Attachments', String(props.entityType || '').trim() || 'Items', safeEntityId.value]
   for (const seg of segments) {
     let id = findChildFolderId(parentId, seg)
+    // Nothing was ever added here, and this person can't add a folder.
+    if (!id && !canAdd.value) return ''
     if (!id) {
       try {
         const created = await documents.createFolder(pid, { parentId, name: seg })
@@ -408,7 +415,7 @@ async function refresh() {
   try {
     const pid = safeProjectId.value
     const fid = folderId.value || (await ensureFolder())
-    if (!fid) return
+    // Without a folder this empties the list, which may hold another record's files.
     await documents.fetchFiles(pid, fid)
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to load files')

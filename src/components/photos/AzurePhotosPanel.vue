@@ -50,13 +50,13 @@
     </div>
 
     <div
-      v-if="!canUse"
+      v-if="!canUse && canAdd"
       class="text-white/60 text-sm"
     >
       Save this record first to upload photos.
     </div>
 
-    <div v-else>
+    <div v-else-if="canAdd">
       <PhotoUploader
         button-label="Upload Photos"
         capture-label="Take Photo"
@@ -100,6 +100,7 @@
           class="relative group aspect-square rounded-md overflow-hidden border border-white/10 bg-black/20"
         >
           <button
+            v-if="canDelete"
             type="button"
             class="absolute top-1 right-1 z-10 h-7 w-7 grid place-items-center rounded-md bg-black/60 hover:bg-black/75 border border-white/20 text-white/90 disabled:opacity-50 disabled:cursor-not-allowed"
             title="Delete photo"
@@ -241,6 +242,7 @@ import PhotoUploader from '../PhotoUploader.vue'
 import Modal from '../Modal.vue'
 import { useUiStore } from '../../stores/ui'
 import { confirm } from '../../utils/confirm'
+import { useDocumentAccess } from '../../utils/documentAccess'
 import { useLocal, shouldFallBackToLocal, setOnline } from '../../data/offlineGate'
 import { savePhotoOffline, pendingPhotosFor, removePendingPhoto, type LocalPhotoDisplay } from '../../data/offlinePhotos'
 
@@ -260,6 +262,7 @@ const emit = defineEmits<{
 
 const ui = useUiStore()
 const documents = useDocumentsStore()
+const { canAdd, canDelete } = useDocumentAccess()
 
 const maxCount = computed(() => Math.max(1, Math.floor(props.maxCount ?? 16)))
 const maxBytes = computed(() => Math.max(1, Math.floor(props.maxBytes ?? 256 * 1024)))
@@ -330,6 +333,8 @@ async function ensureFolder() {
   const segments = ['Photos', String(props.entityType || '').trim() || 'Items', safeEntityId.value]
   for (const seg of segments) {
     let id = findChildFolderId(parentId, seg)
+    // Nothing was ever added here, and this person can't add a folder.
+    if (!id && !canAdd.value) return ''
     if (!id) {
       try {
         const created = await documents.createFolder(pid, { parentId, name: seg })
@@ -360,7 +365,7 @@ async function refresh() {
   try {
     const pid = safeProjectId.value
     const fid = folderId.value || (await ensureFolder())
-    if (!fid) return
+    // Without a folder this empties the list, which may hold another record's files.
     await documents.fetchFiles(pid, fid)
   } catch (e: any) {
     // Network failure while checked out → treat as offline (local already shown).
