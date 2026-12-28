@@ -4,6 +4,7 @@
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
       <div class="flex flex-wrap items-center gap-2">
         <button
+          v-if="access.canEdit"
           class="h-10 w-10 grid place-items-center rounded-full bg-white/20 border border-white/30 hover:bg-white/30 text-white/90"
           title="New checklist"
           aria-label="New checklist"
@@ -91,10 +92,16 @@
       <div class="text-white/80 font-medium">
         No checklists yet
       </div>
-      <div class="text-white/60 text-sm mt-1">
+      <div
+        v-if="access.canEdit"
+        class="text-white/60 text-sm mt-1"
+      >
         Create the first checklist for this {{ resolvedAssetLabel }}.
       </div>
-      <div class="mt-3">
+      <div
+        v-if="access.canEdit"
+        class="mt-3"
+      >
         <button
           class="px-3 py-2 rounded-md bg-white/10 border border-white/20 hover:bg-white/15 inline-flex items-center gap-2"
           @click="openNew"
@@ -134,6 +141,7 @@
           Clear filters
         </button>
         <button
+          v-if="access.canEdit"
           class="px-3 py-2 rounded-md bg-white/10 border border-white/20 hover:bg-white/15"
           @click="openNew"
         >
@@ -144,7 +152,7 @@
 
     <!-- Sections as accordions (drag to reorder when no filters/search) -->
     <div
-      v-for="(sec, si) in filteredSections"
+      v-for="{ sec, si } in filteredSections"
       :key="sec.number || si"
       class="rounded-md border border-white/10 bg-white/5"
       :class="isOpen(secKey(sec, si)) ? 'border-emerald-400/60 bg-emerald-500/10 shadow-md shadow-emerald-900/20 relative overflow-hidden' : ''"
@@ -169,6 +177,12 @@
             :class="isOpen(secKey(sec, si)) ? 'text-white font-medium' : ''"
           >{{ sec.title || 'Section' }}</span>
           <span class="text-xs text-white/60 truncate">· {{ (sec.type || 'type') }} · {{ (sec.system || 'system') }}</span>
+          <span
+            v-if="sec.responsible"
+            class="text-[10px] px-1.5 py-0.5 rounded border shrink-0"
+            :class="canAnswer(si) ? 'bg-sky-500/20 border-sky-400/60 text-sky-100' : 'bg-white/10 border-white/20 text-white/60'"
+            title="Responsible for this checklist"
+          >{{ sec.responsible }}</span>
         </div>
         <div class="flex items-center gap-2">
           <span class="text-xs text-white/70">{{ counted(si).answered }} / {{ counted(si).total }}</span>
@@ -178,7 +192,7 @@
           >{{ sectionStatusText(si) }}</span>
           <!-- Actions: reorder, edit, delete -->
           <button
-            v-if="!sectionDragEnabled"
+            v-if="access.canEdit && !sectionDragEnabled"
             :disabled="si===0"
             class="h-7 w-7 grid place-items-center rounded-md bg-white/10 border border-white/20 hover:bg-white/15 disabled:opacity-40"
             title="Move up"
@@ -197,7 +211,7 @@
             /></svg>
           </button>
           <button
-            v-if="!sectionDragEnabled"
+            v-if="access.canEdit && !sectionDragEnabled"
             :disabled="si===local.length-1"
             class="h-7 w-7 grid place-items-center rounded-md bg-white/10 border border-white/20 hover:bg-white/15 disabled:opacity-40"
             title="Move down"
@@ -230,6 +244,7 @@
             ><path d="M9 6.75a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm8 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0ZM9 12a1.25 1.25 0 1 1-2.5 0A1.25 1.25 0 0 1 9 12Zm8 0a1.25 1.25 0 1 1-2.5 0A1.25 1.25 0 0 1 17 12ZM9 17.25a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm8 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z" /></svg>
           </span>
           <button
+            v-if="access.canEdit"
             class="h-7 w-7 grid place-items-center rounded-md bg-white/10 border border-white/20 hover:bg-white/15"
             title="Edit"
             aria-label="Edit"
@@ -253,6 +268,7 @@
             /></svg>
           </button>
           <button
+            v-if="access.canEdit"
             class="h-7 w-7 grid place-items-center rounded-md bg-red-500/20 border border-red-400/40 text-red-200 hover:bg-red-500/30"
             title="Delete"
             aria-label="Delete"
@@ -303,16 +319,26 @@
         v-show="isOpen(secKey(sec, si))"
         class="px-3 py-2 space-y-3"
       >
+        <div
+          v-if="!canAnswer(si)"
+          class="text-sm text-white/60"
+        >
+          {{ sec.responsible ? `Read-only: only the ${sec.responsible} or the CxA can answer this checklist.` : 'Read-only: your role can\'t answer this checklist.' }}
+        </div>
         <!-- Section notes and actions -->
         <div class="flex items-center justify-between gap-3">
           <input
             v-model="local[si].notes"
             type="text"
             placeholder="Section notes…"
+            :disabled="!canAnswer(si)"
             class="flex-1 min-w-0 px-3 py-2 rounded-md bg-white/10 border border-white/20 placeholder-gray-400"
             @change="notifyChange"
           >
-          <div class="flex items-center gap-2">
+          <div
+            v-if="canAnswer(si)"
+            class="flex items-center gap-2"
+          >
             <button
               class="px-2 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/60 text-emerald-100 hover:bg-emerald-500/35 text-sm"
               @click="bulkSet(si, 'yes')"
@@ -351,7 +377,7 @@
               'p-2 rounded-md bg-white/5 border border-white/10',
               deepLinkedId && deepLinkedId === questionDomId(si, qi) ? 'ring-2 ring-amber-400/50 ring-offset-2 ring-offset-black/20' : ''
             ]"
-            draggable="true"
+            :draggable="access.canEdit"
             @dragstart="onQDragStart(si, q, $event)"
             @dragover.prevent="onQDragOver(si, qi, $event)"
             @drop.prevent="onQDrop(si, qi, $event)"
@@ -414,6 +440,7 @@
                   /></svg>
                 </button>
                 <span
+                  v-if="access.canEdit"
                   class="hidden md:inline-flex h-7 w-7 mr-1 items-center justify-center rounded-md bg-white/10 border border-white/20 text-white/70 cursor-grab active:cursor-grabbing select-none"
                   title="Drag to reorder"
                   aria-label="Drag question"
@@ -428,6 +455,7 @@
                 <button
                   :class="answerBtnClass(q.answer === 'yes','emerald')"
                   title="Yes"
+                  :disabled="!canAnswer(si)"
                   @click="setAnswer(si, qi, 'yes')"
                 >
                   Y
@@ -435,6 +463,7 @@
                 <button
                   :class="answerBtnClass(q.answer === 'no','red')"
                   title="No"
+                  :disabled="!canAnswer(si)"
                   @click="setAnswer(si, qi, 'no')"
                 >
                   N
@@ -442,6 +471,7 @@
                 <button
                   :class="answerBtnClass(q.answer === 'na','indigo')"
                   title="N/A"
+                  :disabled="!canAnswer(si)"
                   @click="setAnswer(si, qi, 'na')"
                 >
                   N/A
@@ -458,6 +488,7 @@
                   v-model="local[si].questions[qi].notes"
                   rows="1"
                   placeholder="Notes…"
+                  :disabled="!canAnswer(si)"
                   class="flex-1 min-w-0 px-3 py-2 rounded-md bg-white/10 border border-white/20 placeholder-gray-400 resize-y"
                   @change="notifyChange"
                 />
@@ -475,6 +506,7 @@
                   v-model="local[si].questions[qi].cx_answer"
                   rows="1"
                   placeholder="CxA response…"
+                  :disabled="!access.canEdit"
                   class="flex-1 min-w-0 px-3 py-2 rounded-md bg-white/10 border border-white/20 placeholder-gray-400 resize-y"
                   @change="onCxAnswerChange(si, qi)"
                 />
@@ -491,7 +523,10 @@
                 <!-- OPR linking moved to the checklist-level rollup (below) -->
               </div>
               <!-- Actions: Attach issue -->
-              <div class="pt-1">
+              <div
+                v-if="access.canEdit"
+                class="pt-1"
+              >
                 <button
                   class="px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/60 text-amber-100 hover:bg-amber-500/30 text-sm inline-flex items-center gap-2"
                   @click="openAttachIssue(si, qi)"
@@ -579,7 +614,7 @@
             <OprItemPicker
               v-model="(local[si] as any).oprItemIds"
               :project-id="String(props.projectId || '')"
-              :disabled="!props.projectId"
+              :disabled="!props.projectId || !access.canEdit"
               label=""
               :show-selected="false"
               @update:model-value="notifyChange"
@@ -595,7 +630,7 @@
               target-type="checklist"
               :target-key="checklistTargetKey(local[si], si)"
               :target-label="checklistTargetLabel(local[si], si)"
-              :disabled="!props.projectId"
+              :disabled="!props.projectId || !access.canEdit"
               :show-header="false"
               :allow-unlink="true"
               @unlink="(oprItemId) => unlinkChecklistOprItem(si, oprItemId)"
@@ -1062,6 +1097,7 @@
   import OprItemPicker from './OprItemPicker.vue'
   import OprLinkVerification from './OprLinkVerification.vue'
   import { confirm as inlineConfirm } from '../utils/confirm'
+  import { canAnswerChecklist, type ChecklistAccess } from '../utils/checklistAccess'
   import lists from '../lists'
   import { useAuthStore } from '../stores/auth'
   import { useProjectStore } from '../stores/project'
@@ -1119,7 +1155,11 @@ const props = defineProps<{
   assetSpace?: string | null
   assetLabel?: string | null // e.g. 'system'
   assetEntity?: string | null // e.g. 'system'
+  // What the person may do here. Left out where the page itself is already restricted (templates).
+  access?: ChecklistAccess
 }>()
+const access = computed<ChecklistAccess>(() => props.access || { canEdit: true, isCxA: true, role: '' })
+const canAnswer = (si: number) => canAnswerChecklist(access.value, local[si] || {})
 const emit = defineEmits<{
   (e: 'update:modelValue', v: ChecklistSection[]): void
   (e: 'change', v: ChecklistSection[]): void
@@ -1249,7 +1289,8 @@ const systemOptions = computed(() => Array.from(new Set(local.map(s => (s.system
 
 const filteredSections = computed(() => {
   const q = (search.value || '').toLowerCase()
-  return local.filter(sec => {
+  // Keep each section's place in `local`: that's what answers are saved by.
+  return local.map((sec, si) => ({ sec, si })).filter(({ sec }) => {
     if (filterType.value && (sec.type || '') !== filterType.value) return false
     if (filterSystem.value && (sec.system || '') !== filterSystem.value) return false
     if (!q) return true
@@ -1266,7 +1307,7 @@ function clearFilters() {
 }
 
 // Enable section drag only when not filtered/searched (to avoid index mismatch)
-const sectionDragEnabled = computed(() => !search.value && !filterType.value && !filterSystem.value)
+const sectionDragEnabled = computed(() => access.value.canEdit && !search.value && !filterType.value && !filterSystem.value)
 
 // Current user (for stamping answered_by)
 const auth = useAuthStore()
@@ -1831,7 +1872,7 @@ function notifyChange() {
 
 // Button classes
 function answerBtnClass(active: boolean, color: 'emerald'|'red'|'indigo') {
-  const base = 'px-2 py-1 rounded-md border text-sm'
+  const base = 'px-2 py-1 rounded-md border text-sm disabled:opacity-60 disabled:pointer-events-none'
   const idle = 'bg-white/10 border-white/20 hover:bg-white/15'
   const map: Record<string, string> = {
     emerald: 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100 hover:bg-emerald-500/35',

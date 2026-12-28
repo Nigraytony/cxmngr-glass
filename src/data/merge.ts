@@ -146,9 +146,8 @@ export function mergeRecord(base: any, mine: any, theirs: any, choices: Record<s
     return out
   }
 
-  // Comments written offline have no id yet, and issue comments are saved without
-  // one, so they are known by who wrote them and when. Removing an activity
-  // comment takes a `{ _id, removed: true }` entry (backend-api/utils/comments.js).
+  // Comments written offline have no id yet, so they are known by who wrote them
+  // and when. Removing a comment takes a `{ _id, removed: true }` entry (backend-api/utils/comments.js).
   function mergeComments(b: any[], m: any[], t: any[], path: string[], label: string[]): any[] {
     const keyOf = (c: any) => (c.createdAt ? `${c.userId?._id || c.userId || ''}@${new Date(c.createdAt).getTime()}` : String(c._id || c.text))
     const byKey = (l: any[]) => new Map<string, any>(l.map((c) => [keyOf(c), c]))

@@ -117,4 +117,86 @@ function checklistWriteProblem(user, project, existingChecklists, incomingCheckl
   return ''
 }
 
-module.exports = { checklistWriteProblem }
+const asArray = (v) => (Array.isArray(v) ? v : [])
+const text = (v) => (v == null ? '' : String(v))
+const ANSWERS = new Set(['', 'yes', 'no', 'na'])
+
+function assignedRole(user, project) {
+  const member = asArray(project && project.team).find((t) => userMatchesTeamMember(t, user))
+  return text(member && member.role).trim()
+}
+
+/** Is `user`'s role the one responsible for any of these sections? */
+function hasAssignedChecklist(user, project, checklists) {
+  const role = assignedRole(user, project)
+  return Boolean(role && asArray(checklists).some((sec) => sec && sameRole(sec.responsible, role)))
+}
+
+/**
+ * For someone who can't edit checklists but is responsible for some of them:
+ * the stored checklists with their answers, notes and completion filled in.
+ * Everything else in `incoming` is left out, so an out-of-date copy of another
+ * contractor's section can't undo that contractor's work.
+ * Returns `{ checklists }` or `{ problem }`.
+ */
+function mergeAssignedAnswers(user, project, existing, incoming) {
+  const role = assignedRole(user, project)
+  const stored = asArray(existing)
+  const sent = asArray(incoming)
+  const outdated = { problem: 'You can only answer the checklists assigned to your role. If they were changed since you opened them, reload and try again.' }
+  if (sent.length !== stored.length) return outdated
+
+  const now = new Date().toISOString()
+  const name = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email || ''
+  const checklists = []
+  let changed = false
+  // Only touch what differs: the page sends '' or null where a field was never set.
+  const put = (target, field, value) => {
+    if (text(target[field]) === text(value)) return
+    target[field] = value
+    changed = true
+  }
+
+  for (let i = 0; i < stored.length; i++) {
+    const before = stored[i]
+    const after = sent[i]
+    if (!role || !before || !sameRole(before.responsible, role)) {
+      checklists.push(before)
+      continue
+    }
+    const questions = asArray(before.questions)
+    const answers = asArray(after && after.questions)
+    const sameSection = after && text(after.title) === text(before.title) && sameRole(after.responsible, before.responsible) &&
+      answers.length === questions.length && questions.every((q, n) => q && answers[n] && text(answers[n].question_text) === text(q.question_text))
+    if (!sameSection) return outdated
+
+    const section = { ...before }
+    put(section, 'notes', text(after.notes).slice(0, 5000))
+    if (text(after.status) !== (text(before.status) || 'not started')) put(section, 'status', text(after.status).slice(0, 40))
+    if (Boolean(after.is_complete) !== Boolean(before.is_complete)) put(section, 'is_complete', Boolean(after.is_complete))
+    section.questions = questions.map((q, n) => {
+      const question = { ...q }
+      const answer = text(answers[n].answer)
+      if (answer !== text(q.answer)) {
+        if (!ANSWERS.has(answer)) return null
+        put(question, 'answer', answer || null)
+        question.is_complete = Boolean(answer)
+        question.answered_by = answer ? name : null
+        question.answered_at = answer ? now : null
+      }
+      put(question, 'notes', text(answers[n].notes).slice(0, 5000))
+      return question
+    })
+    if (section.questions.includes(null)) return { problem: 'Answers must be yes, no or n/a.' }
+    checklists.push(section)
+  }
+
+  // Nothing of theirs to save: say so if they tried to answer someone else's.
+  if (!changed) {
+    const problem = checklistWriteProblem(user, project, stored, sent)
+    if (problem) return { problem }
+  }
+  return { checklists }
+}
+
+module.exports = { checklistWriteProblem, hasAssignedChecklist, mergeAssignedAnswers }

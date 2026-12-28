@@ -225,6 +225,103 @@ describe('Role permissions', function () {
     }
   })
 
+  it('lets every role answer the checklists it is responsible for, and nothing else', async () => {
+    const roles = require('../config/standardTeamRoles').map((r) => (typeof r === 'string' ? r : r.name || r.value)).filter((r) => r !== 'CxA')
+    assert(roles.includes('Mechanical Contractor') && roles.length > 8, String(roles))
+    const section = (number, responsible) => ({ number, title: `Section ${number}`, responsible, questions: [{ number: 1, question_text: 'Installed?', answer: null, cx_answer: 'Verify' }] })
+    const save = (kind, doc, checklists, extra = {}) => call('patch', `/api/${kind}/${doc._id}`, { ...extra, checklists }, manager)
+    for (const [kind, name] of [['equipment', 'equipment'], ['systems', 'system']]) {
+      for (const role of roles) {
+        /* eslint-disable no-await-in-loop */
+        const other = roles.find((r) => r !== role)
+        const stored = [section(1, role), section(2, other), section(3, '')]
+        const doc = await model(name).create({ projectId, tag: `R${Math.random()}`, title: 'E', name: 'S', type: 'T', checklists: stored })
+        const read = async () => (await model(name).findById(doc._id).lean())
+        // As the page sends it: every section, with the answered one changed.
+        const answered = (i, answer = 'yes') => stored.map((s, n) => ({ ...s, status: 'not started', notes: '', is_complete: false, questions: s.questions.map((q) => (n === i ? { ...q, answer, notes: 'Done', answered_by: 'Someone Else' } : { ...q, notes: null })) }))
+        await setMember(manager, role, defaultPermissionsForRole(role))
+
+        const ok = await save(kind, doc, answered(0))
+        assert.strictEqual(ok.status, 200, `${kind} ${role}: ${JSON.stringify(ok.body)}`)
+        let [mine, theirs] = (await read()).checklists
+        assert.deepStrictEqual([mine.questions[0].answer, mine.questions[0].notes, mine.questions[0].answered_by, mine.questions[0].is_complete], ['yes', 'Done', 'F L', true])
+        assert.deepStrictEqual(theirs, stored[1])
+
+        // A page opened before that answer still has the old copy of it.
+        await model(name).updateOne({ _id: doc._id }, { $set: { 'checklists.1.questions.0.answer': 'no' } })
+        assert.strictEqual((await save(kind, doc, answered(0, 'na'))).status, 200)
+        ;[mine, theirs] = (await read()).checklists
+        assert.deepStrictEqual([mine.questions[0].answer, theirs.questions[0].answer], ['na', 'no'])
+
+        const before = (await read()).checklists
+        const change = (edit) => { const c = JSON.parse(JSON.stringify(before)); edit(c); return c }
+        for (const [what, body, extra] of [
+          ['another role\'s section', change((c) => { c[1].questions[0].answer = 'yes' })],
+          ['a section nobody is named for', change((c) => { c[2].questions[0].answer = 'yes'; c[1].questions[0].answer = 'yes' })],
+          ['the question text', change((c) => { c[0].questions[0].question_text = 'Other' })],
+          ['an unknown answer', change((c) => { c[0].questions[0].answer = 'maybe' })],
+          ['who is responsible', change((c) => { c[0].responsible = other })],
+          ['adding a section', [...before, section(4, role)]],
+          ['removing a section', before.slice(0, 1)],
+          ['another field', change((c) => { c[0].questions[0].answer = 'no' }), { type: 'X' }],
+          ['tests', change((c) => { c[0].questions[0].answer = 'no' }), { functionalTests: [] }],
+        ]) assert.strictEqual((await save(kind, doc, body, extra)).status, 403, `${kind} ${role}: ${what}`)
+        assert.deepStrictEqual((await read()).checklists, before)
+        // The CxA's response and other sections are never taken from them.
+        await save(kind, doc, change((c) => { c[0].questions[0].cx_answer = 'Accepted'; c[0].questions[0].answer = 'yes'; c[2].questions[0].answer = 'yes' }))
+        const after = (await read()).checklists
+        assert.deepStrictEqual([after[0].questions[0].answer, after[0].questions[0].cx_answer, after[2].questions[0].answer], ['yes', 'Verify', null])
+        /* eslint-enable no-await-in-loop */
+      }
+    }
+    // Someone who was invited but hasn't joined has no role yet.
+    const doc = await model('equipment').create({ projectId, tag: 'INV', title: 'E', type: 'T', checklists: [section(1, 'Engineer')] })
+    await setMember(manager, 'Engineer', [])
+    await Project.updateOne({ _id: projectId, 'team.email': manager.email }, { $set: { 'team.$.status': 'invited' } })
+    assert.strictEqual((await save('equipment', doc, [{ ...section(1, 'Engineer'), notes: 'n' }])).status, 403)
+  })
+
+  it('lets everyone on the team comment on what they can see, and nothing else', async () => {
+    const roles = require('../config/standardTeamRoles')
+    for (const [kind, name, title, extra] of [['issues', 'issue', 'title', { number: 9001, type: 'Issue', description: 'd' }], ['activities', 'activity', 'name', { status: 'published' }]]) {
+      /* eslint-disable no-await-in-loop */
+      const doc = await model(name).create({ projectId, [title]: 'Original', ...extra })
+      const url = `/api/${kind}/${doc._id}`
+      const comments = async () => (await model(name).findById(doc._id).lean()).comments
+      const send = async (who, body) => (await call('patch', url, body, who)).status
+      await send(owner, { comments: [{ text: 'From the CxA' }] })
+      for (const role of roles) {
+        await setMember(manager, role, defaultPermissionsForRole(role))
+        assert.strictEqual(await send(manager, { projectId, comments: [{ text: `From ${role}` }], __v: 0 }), 200, `${kind} ${role}`)
+      }
+      assert.deepStrictEqual((await comments()).map((c) => c.text), ['From the CxA', ...roles.map((r) => `From ${r}`)])
+
+      await setMember(manager, 'Mechanical Contractor', defaultPermissionsForRole('Mechanical Contractor'))
+      const [theirs, mine, other] = await comments()
+      assert.strictEqual(await send(manager, { comments: [{ _id: mine._id, text: 'Edited' }] }), 200)
+      assert.strictEqual(await send(manager, { comments: [{ _id: other._id, removed: true }] }), 200)
+      assert.strictEqual(await send(manager, { comments: [{ _id: theirs._id, text: 'Forged' }] }), 403)
+      assert.strictEqual(await send(manager, { comments: [{ _id: theirs._id, removed: true }] }), 403)
+      for (const more of [{ [title]: 'Changed' }, { status: kind === 'issues' ? 'Closed' : 'completed' }, { $set: { [title]: 'Changed' } }]) {
+        assert.strictEqual(await send(manager, { comments: [{ text: 'x' }], ...more }), 403, `${kind} ${JSON.stringify(more)}`)
+      }
+      assert.strictEqual(await send(outsider, { comments: [{ text: 'x' }] }), 403)
+      await setMember(manager, 'Coordinator', ['tasks.read'])
+      assert.strictEqual(await send(manager, { comments: [{ text: 'x' }] }), 403, 'cannot open the record')
+      await setMember(manager, 'Client', defaultPermissionsForRole('Client'))
+      await Project.updateOne({ _id: projectId, 'team.email': manager.email }, { $set: { 'team.$.status': 'invited' } })
+      assert.strictEqual(await send(manager, { comments: [{ text: 'x' }] }), 403, 'has not joined')
+
+      const saved = await model(name).findById(doc._id).lean()
+      assert.deepStrictEqual([saved[title], saved.comments.length, saved.comments[0].text, saved.comments[1].text], ['Original', roles.length, 'From the CxA', 'Edited'])
+      assert.strictEqual(await send(owner, { comments: [{ _id: mine._id, removed: true }] }), 200)
+      /* eslint-enable no-await-in-loop */
+    }
+    // A draft is only for its author and the project's admins.
+    const draft = await model('activity').create({ projectId, name: 'Draft', status: 'draft' })
+    assert.strictEqual((await call('patch', `/api/activities/${draft._id}`, { comments: [{ text: 'x' }] }, client)).status, 404)
+  })
+
   it('lets people manage the reports they saved, and editors all of them', async () => {
     const base = `/api/projects/${projectId}/report-definitions`
     const mine = (await call('post', base, { entity: 'issues', name: 'Mine', definition: {} }, client)).body._id

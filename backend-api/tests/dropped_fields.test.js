@@ -38,9 +38,9 @@ describe('Fields the save routes used to drop', function () {
     await mongoose.model('Project').updateOne({ _id: projectId }, { $push: { team: { _id: bob.id, email: bob.email, firstName: 'Bob', lastName: 'Test', role: 'admin' } } })
   })
 
-  describe('activity comments', () => {
+  for (const [kind, field] of [['activities', 'name'], ['issues', 'title']]) describe(`${kind} comments`, () => {
     let url
-    beforeEach(async () => { url = `/api/activities/${(await ok(ann, 'post', '/api/activities', { projectId, name: 'Visit' }))._id}` })
+    beforeEach(async () => { url = `/api/${kind}/${(await ok(ann, 'post', `/api/${kind}`, { projectId, [field]: 'Visit', ...(kind === 'issues' ? { type: 'Issue', description: 'd' } : {}) }))._id}` })
     const load = async () => (await ok(ann, 'get', url)).comments
     const texts = async () => (await load()).map((c) => c.text)
 
@@ -55,7 +55,7 @@ describe('Fields the save routes used to drop', function () {
 
     it('never deletes a comment because a request left it out', async () => {
       await ok(ann, 'patch', url, { comments: [{ text: 'Keep me' }] })
-      await ok(ann, 'patch', url, { name: 'Renamed', comments: [] })
+      await ok(ann, 'patch', url, { [field]: 'Renamed', comments: [] })
       await ok(bob, 'patch', url, { comments: [{ text: 'Second' }] })
       assert.deepStrictEqual(await texts(), ['Keep me', 'Second'])
     })
@@ -65,6 +65,13 @@ describe('Fields the save routes used to drop', function () {
       await ok(ann, 'patch', url, { comments: [mine] })
       await ok(ann, 'patch', url, { comments: [mine, { userId: ann.id, text: 'Two', createdAt: '2026-01-02T03:05:05.000Z' }] })
       assert.deepStrictEqual(await texts(), ['Once', 'Two'])
+    })
+
+    it('keeps the authors when an older app sends the list without ids', async () => {
+      await ok(bob, 'patch', url, { comments: [{ text: 'From Bob', createdAt: '2026-01-02T03:04:05.000Z' }] })
+      const old = (await load()).map(({ _id, ...c }) => c)
+      await ok(ann, 'patch', url, { comments: [...old, { userId: ann.id, text: 'From Ann', createdAt: '2026-01-03T03:04:05.000Z' }] })
+      assert.deepStrictEqual((await load()).map((c) => [c.name, c.text]), [['Bob Test', 'From Bob'], ['Ann Test', 'From Ann']])
     })
 
     it('lets authors edit their own comments only', async () => {
@@ -80,7 +87,7 @@ describe('Fields the save routes used to drop', function () {
       await ok(ann, 'patch', url, { comments: [{ text: 'A' }, { text: 'B' }] })
       const old = await load()
       await ok(ann, 'patch', url, { comments: [old[1], { _id: old[0]._id, removed: true }] })
-      await ok(ann, 'patch', url, { name: 'Again', comments: old })
+      await ok(ann, 'patch', url, { [field]: 'Again', comments: old })
       assert.deepStrictEqual(await texts(), ['B'])
     })
 
@@ -89,9 +96,15 @@ describe('Fields the save routes used to drop', function () {
         assert.strictEqual((await as(ann, 'patch', url, { comments })).status, 400)
       }
       const { __v } = await ok(ann, 'get', url)
+      // Adding a comment doesn't get in the way of anyone who has the record open.
       await ok(ann, 'patch', url, { comments: [{ text: 'A' }], __v })
-      assert.strictEqual((await as(bob, 'patch', url, { comments: [{ text: 'B' }], __v })).status, 409)
-      assert.deepStrictEqual(await texts(), ['A'])
+      await ok(bob, 'patch', url, { comments: [{ text: 'B' }], __v })
+      await ok(ann, 'patch', url, { [field]: 'Renamed', __v })
+      await ok(bob, 'patch', url, { comments: [{ text: 'C' }], __v })
+      assert.deepStrictEqual(await texts(), ['A', 'B', 'C'])
+      const [a] = await load()
+      assert.strictEqual((await as(ann, 'patch', url, { comments: [{ ...a, text: 'Edited' }], __v })).status, 409)
+      assert.deepStrictEqual(await texts(), ['A', 'B', 'C'])
     })
   })
 

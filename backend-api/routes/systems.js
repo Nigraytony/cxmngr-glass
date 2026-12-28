@@ -5,9 +5,9 @@ const sanitizeHtml = require('sanitize-html');
 
 const System = require('../models/system');
 const { auth } = require('../middleware/auth');
-const { requirePermission } = require('../middleware/rbac');
+const { requirePermission, hasPermission } = require('../middleware/rbac');
 const runMiddleware = require('../middleware/runMiddleware');
-const { checklistWriteProblem } = require('../utils/checklistAccess');
+const { checklistWriteProblem, hasAssignedChecklist, mergeAssignedAnswers } = require('../utils/checklistAccess');
 const Project = require('../models/project');
 const { requireActiveProject } = require('../middleware/subscription');
 const { requireFeature, enforceLimit } = require('../middleware/planGuard');
@@ -330,7 +330,8 @@ router.patch(
 
       // Permission model (mirrors equipment patch behavior):
       // - Updating system metadata requires `systems.update`
-      // - Updating embedded checklists requires `systems.checklists.update`
+      // - Updating embedded checklists requires `systems.checklists.update`, or being
+      //   responsible for one of them, which allows answering it and nothing else
       // - Updating embedded functional tests/signatures requires `systems.functionalTests.update`
       const wantsChecklists = Object.prototype.hasOwnProperty.call(incoming, 'checklists');
       const wantsFunctionalTests = Object.prototype.hasOwnProperty.call(incoming, 'functionalTests');
@@ -342,8 +343,11 @@ router.patch(
         return res.status(400).json({ error: 'No fields to update' });
       }
 
-      if (wantsChecklists) {
-        await runMiddleware(req, res, requirePermission('systems.checklists.update', { projectParam: 'projectId' }));
+      const existing = wantsChecklists ? await System.findById(id).select('projectId checklists').lean() : null;
+      const project = existing && await Project.findById(existing.projectId).select('team').lean();
+      const canEditChecklists = wantsChecklists && await hasPermission(req.user, project, 'systems.checklists.update');
+      if (wantsChecklists && !canEditChecklists && !hasAssignedChecklist(req.user, project, existing && existing.checklists)) {
+        return res.status(403).json({ error: 'Forbidden' });
       }
       if (wantsFpt) {
         await runMiddleware(req, res, requirePermission('systems.functionalTests.update', { projectParam: 'projectId' }));
@@ -388,11 +392,15 @@ router.patch(
       if (wantsChecklists) {
         const normalized = normalizeMixedJsonArray(incoming.checklists);
         if (normalized === null) return res.status(400).json({ error: 'Invalid checklists' });
-        incoming.checklists = normalized;
-        const existing = await System.findById(req.params.id).select('projectId checklists').lean();
-        const project = existing && await Project.findById(existing.projectId).select('team').lean();
-        const problem = checklistWriteProblem(req.user, project, existing && existing.checklists, normalized);
-        if (problem) return res.status(403).json({ error: problem });
+        if (canEditChecklists) {
+          const problem = checklistWriteProblem(req.user, project, existing && existing.checklists, normalized);
+          if (problem) return res.status(403).json({ error: problem });
+          incoming.checklists = normalized;
+        } else {
+          const merged = mergeAssignedAnswers(req.user, project, existing && existing.checklists, normalized);
+          if (merged.problem) return res.status(403).json({ error: merged.problem });
+          incoming.checklists = merged.checklists;
+        }
       }
       if (wantsFunctionalTests) {
         const normalized = normalizeMixedJsonArray(incoming.functionalTests);
