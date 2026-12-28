@@ -1365,6 +1365,7 @@
           >
             <Comments
               :model-value="form.comments"
+              :can-remove-any="canInProject(projectStore.currentProject, auth.user, 'activities.update')"
               :on-add="onAddComment"
               :on-edit="onEditComment"
               :on-delete="onDeleteComment"
@@ -2522,6 +2523,7 @@ import AzureAttachmentsPanel from '../../components/attachments/AzureAttachments
 import AzurePhotosPanel from '../../components/photos/AzurePhotosPanel.vue'
 import { useUiStore } from '../../stores/ui'
 import Comments from '../../components/Comments.vue'
+import { canInProject } from '../../utils/projectRole'
 import { useAuthStore } from '../../stores/auth'
 import { confirm as inlineConfirm } from '../../utils/confirm'
 import IssuesTable from '../../components/IssuesTable.vue'

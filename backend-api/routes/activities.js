@@ -22,7 +22,7 @@ const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam,
 const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock')
 const { applyClientId } = require('../utils/clientId')
-const { mergeComments } = require('../utils/comments')
+const { commentsOnly, saveAccess, planComments, addComments } = require('../utils/comments')
 const { resolveLinkedIssues } = require('../utils/linkedIssues')
 const { normalizeLogEvent } = require('../utils/logEvent')
 const { userMatchesTeamMember } = require('../utils/projectMembership')
@@ -809,6 +809,7 @@ router.patch('/:id/photos/:index', auth, requireNotDisabled('uploads'), requireO
 // Update an activity by ID
 router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, requireFeature('activities'), async (req, res) => {
   try {
+    const onlyComments = commentsOnly(req.body)
     const incoming = pickActivityPayload(req.body)
     const issuesInput = (req.body && Object.prototype.hasOwnProperty.call(req.body, 'issues')) ? req.body.issues : undefined
     const oprInput = (req.body && Object.prototype.hasOwnProperty.call(req.body, 'oprItemIds')) ? req.body.oprItemIds : undefined
@@ -839,7 +840,10 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
     req.body = req.body || {};
     req.body.projectId = activity.projectId;
 
-    await runMiddleware(req, res, requirePermission('activities.update', { projectParam: 'projectId' }));
+    const project = await Project.findById(activity.projectId).select('team users').lean()
+    const { canEdit, canSave } = await saveAccess(req.user, project, 'activities', req.body)
+    if (!canSave) return res.status(403).send({ error: 'Forbidden' })
+    if (!canEdit && !(await canViewActivity(req, activity))) return res.status(404).send()
     await runMiddleware(req, res, requireActiveProject);
 
     // Allow updating linked issues via PATCH for ActivityEdit Issues tab.
@@ -858,10 +862,14 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
     const expectedVersion = readExpectedVersion(req);
 
     if (req.body.comments !== undefined) {
-      // Judge the comments against the version the client saw.
-      if (expectedVersion !== null && expectedVersion !== activity.__v) return sendConflict(res, activity)
       try {
-        incoming.comments = mergeComments(activity.comments, req.body.comments, req.user)
+        const plan = planComments(activity.comments, req.body.comments, req.user, { canRemoveAny: canEdit })
+        if (onlyComments && plan.added.length && !plan.altered) {
+          return res.status(200).send(await addComments(Activity, activity._id, plan.added))
+        }
+        // Judge other changes against the version the client saw.
+        if (expectedVersion !== null && expectedVersion !== activity.__v) return sendConflict(res, activity)
+        if (plan.added.length || plan.altered) incoming.comments = plan.comments
       } catch (e) {
         if (!e.status) throw e
         return res.status(e.status).send({ error: e.message })

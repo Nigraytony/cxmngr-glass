@@ -83,6 +83,8 @@ export const issuesRepository = {
         const current = await db.issues.get(id)
         const clean: any = (payload as any).photos !== undefined ? { ...payload, photos: stripLocalPhotos((payload as any).photos) } : payload
         const merged = { ...(current || {}), ...clean, _id: id, updatedAt: nowIso() }
+        // The queue remembers which comments to remove; the local copy just lacks them.
+        if (Array.isArray(merged.comments)) merged.comments = merged.comments.filter((c: any) => !c?.removed)
         await db.issues.put(toPlain(merged))
         const projectId = String((current && current.projectId) || (payload as any).projectId || getCheckedOutProjectId() || '')
         const expectedVersion = opts.expectedVersion ?? (current ? current.__v : undefined)

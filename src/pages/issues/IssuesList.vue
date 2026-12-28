@@ -1169,6 +1169,7 @@
                     </div>
                     <Comments
                       :model-value="revealComments[issue.id] || []"
+                      :can-remove-any="canInProject(projectStore.currentProject, authStore.user, 'issues.update')"
                       :on-add="(text) => revealAddComment(issue, text)"
                       :on-edit="(c, idx, next) => revealEditComment(issue, c, idx, next)"
                       :on-delete="(c, idx) => revealDeleteComment(issue, c, idx)"
@@ -1757,6 +1758,8 @@ import IssuesListCharts from '../../components/charts/IssuesListCharts.vue'
 import type { IssuesAnalytics } from '../../components/charts/IssuesListCharts.vue'
 import BulkAutoTagModal from '../../components/BulkAutoTagModal.vue'
 import Comments from '../../components/Comments.vue'
+import { canInProject } from '../../utils/projectRole'
+import { commentsAfterSave, commentsForSave } from '../../utils/issueComments'
 import AzurePhotosPanel from '../../components/photos/AzurePhotosPanel.vue'
 import { useUiStore } from '../../stores/ui'
 import ReportQaModal from '../../components/reports/ReportQaModal.vue'
@@ -3618,17 +3621,6 @@ async function loadRevealComments(issue: any) {
   }
 }
 
-// Mirror IssueEdit's comment save shape (trim avatar bloat, keep identity fields).
-function commentsForSave(arr: any[]): any[] {
-  return (arr || []).map((c: any) => ({
-    userId: c?.userId || undefined,
-    name: c?.name || '',
-    text: c?.text || c?.comment || '',
-    createdAt: c?.createdAt || new Date().toISOString(),
-    avatar: (typeof c?.avatar === 'string' && c.avatar.length < 1024) ? c.avatar : '',
-  }))
-}
-
 async function revealAddComment(issue: any, text: string) {
   const iid = String(issue?.id || issue?._id || '')
   const t = String(text || '').trim()
@@ -3639,8 +3631,8 @@ async function revealAddComment(issue: any, text: string) {
   const cur = Array.isArray(revealComments.value[iid]) ? revealComments.value[iid] : []
   const next = [...cur, { userId: u._id || u.id, name, avatar, text: t, createdAt: new Date().toISOString() }]
   try {
-    await issuesStore.updateIssue(iid, { projectId: rowProjectId(issue), comments: commentsForSave(next) } as any)
-    setRevealComments(iid, next)
+    const saved = await issuesStore.updateIssue(iid, { projectId: rowProjectId(issue), comments: commentsForSave(next) } as any)
+    setRevealComments(iid, commentsAfterSave(saved, next))
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to add comment')
     throw e
@@ -3656,8 +3648,8 @@ async function revealEditComment(issue: any, comment: any, index: number, nextTe
   if (idx < 0) return
   cur[idx] = { ...(cur[idx] || {}), text: t }
   try {
-    await issuesStore.updateIssue(iid, { projectId: rowProjectId(issue), comments: commentsForSave(cur) } as any)
-    setRevealComments(iid, cur)
+    const saved = await issuesStore.updateIssue(iid, { projectId: rowProjectId(issue), comments: commentsForSave(cur) } as any)
+    setRevealComments(iid, commentsAfterSave(saved, cur))
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to update comment')
     throw e
@@ -3670,10 +3662,10 @@ async function revealDeleteComment(issue: any, comment: any, index: number) {
   const cur = Array.isArray(revealComments.value[iid]) ? [...revealComments.value[iid]] : []
   const idx = typeof index === 'number' && index >= 0 ? index : cur.findIndex((c: any) => c === comment)
   if (idx < 0) return
-  cur.splice(idx, 1)
+  const [gone] = cur.splice(idx, 1)
   try {
-    await issuesStore.updateIssue(iid, { projectId: rowProjectId(issue), comments: commentsForSave(cur) } as any)
-    setRevealComments(iid, cur)
+    const saved = await issuesStore.updateIssue(iid, { projectId: rowProjectId(issue), comments: commentsForSave(cur, gone) } as any)
+    setRevealComments(iid, commentsAfterSave(saved, cur))
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to remove comment')
     throw e

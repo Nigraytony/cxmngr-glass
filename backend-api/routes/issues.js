@@ -24,6 +24,7 @@ const path = require('path');
 const sanitizeHtml = require('sanitize-html');
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { commentsOnly, saveAccess, planComments, addComments } = require('../utils/comments')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
 router.param('id', (req, res, next, value) => {
@@ -799,8 +800,10 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, requi
       req.body.resolution = sanitizeHtml(String(req.body.resolution), { allowedTags: [], allowedAttributes: {} }).trim()
     }
 
-    // require project update permission then subscription
-    await runMiddleware(req, res, requirePermission('issues.update', { projectParam: 'projectId' }));
+    // require project update permission (anyone on the team may comment) then subscription
+    const project = await Project.findById(issue.projectId).select('team users').lean()
+    const { canEdit, canSave } = await saveAccess(req.user, project, 'issues', req.body)
+    if (!canSave) return res.status(403).send({ error: 'Forbidden' })
     await runMiddleware(req, res, requireActiveProject);
 
     try {
@@ -879,6 +882,18 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, requi
       // 409 on mismatch so two-tab edits don't silently overwrite each
       // other. No-op when the client doesn't send it (back-compat).
       const expectedVersion = readExpectedVersion(req);
+
+      if (incoming.comments !== undefined) {
+        const plan = planComments(issue.comments, incoming.comments, req.user, { canRemoveAny: canEdit })
+        if (commentsOnly(incoming) && plan.added.length && !plan.altered) {
+          return res.status(200).send(await addComments(Issue, issue._id, plan.added))
+        }
+        // Judge other changes against the version the client saw.
+        if (expectedVersion !== null && expectedVersion !== issue.__v) return sendConflict(res, issue)
+        if (plan.added.length || plan.altered) incoming.comments = plan.comments
+        else delete incoming.comments
+      }
+
       const result = await applyOptimisticUpdate(
         Issue, req.params.id, incoming, expectedVersion,
         { new: true, runValidators: true }
@@ -887,6 +902,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, requi
       if (result.conflict) return sendConflict(res, result.current);
       return res.status(200).send(result.updated);
     } catch (err) {
+      if (err && err.status) return res.status(err.status).send({ error: err.message })
       console.error('[issues] update inner error', err && (err.stack || err.message || err))
       return res.status(400).send({ error: err && err.message ? String(err.message) : 'Failed to update issue' });
     }

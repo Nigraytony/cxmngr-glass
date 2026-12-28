@@ -110,7 +110,7 @@
                   Edit
                 </button>
                 <button
-                  v-if="allowDelete && canDelete(c)"
+                  v-if="allowDelete && (canRemoveAny || isOwn(c))"
                   :disabled="deletingIndex === i"
                   class="px-2 py-1 text-xs rounded-md bg-white/10 border border-white/20 hover:bg-white/15 disabled:opacity-60 disabled:cursor-not-allowed"
                   @click="remove(i, c)"
@@ -141,7 +141,8 @@ const props = defineProps({
   onEdit: { type: Function, default: null }, // (comment, index, nextText) => Promise<Comment | void>
   onDelete: { type: Function, default: null }, // (comment, index) => Promise<void>
   canEdit: { type: Function, default: null },
-  canDelete: { type: Function, default: (/* comment */) => true },
+  // People can always remove their own comments; others' only with edit access.
+  canRemoveAny: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['update:modelValue', 'added', 'edited', 'deleted'])
@@ -196,6 +197,10 @@ function canEditComment(c) {
   try {
     if (props.canEdit) return Boolean(props.canEdit(c))
   } catch (e) { /* ignore */ }
+  return isOwn(c)
+}
+
+function isOwn(c) {
   const uid = commentUserId(c)
   return Boolean(uid && currentUserId.value && uid === currentUserId.value)
 }

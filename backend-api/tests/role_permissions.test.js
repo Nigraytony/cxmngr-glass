@@ -281,6 +281,47 @@ describe('Role permissions', function () {
     assert.strictEqual((await save('equipment', doc, [{ ...section(1, 'Engineer'), notes: 'n' }])).status, 403)
   })
 
+  it('lets everyone on the team comment on what they can see, and nothing else', async () => {
+    const roles = require('../config/standardTeamRoles')
+    for (const [kind, name, title, extra] of [['issues', 'issue', 'title', { number: 9001, type: 'Issue', description: 'd' }], ['activities', 'activity', 'name', { status: 'published' }]]) {
+      /* eslint-disable no-await-in-loop */
+      const doc = await model(name).create({ projectId, [title]: 'Original', ...extra })
+      const url = `/api/${kind}/${doc._id}`
+      const comments = async () => (await model(name).findById(doc._id).lean()).comments
+      const send = async (who, body) => (await call('patch', url, body, who)).status
+      await send(owner, { comments: [{ text: 'From the CxA' }] })
+      for (const role of roles) {
+        await setMember(manager, role, defaultPermissionsForRole(role))
+        assert.strictEqual(await send(manager, { projectId, comments: [{ text: `From ${role}` }], __v: 0 }), 200, `${kind} ${role}`)
+      }
+      assert.deepStrictEqual((await comments()).map((c) => c.text), ['From the CxA', ...roles.map((r) => `From ${r}`)])
+
+      await setMember(manager, 'Mechanical Contractor', defaultPermissionsForRole('Mechanical Contractor'))
+      const [theirs, mine, other] = await comments()
+      assert.strictEqual(await send(manager, { comments: [{ _id: mine._id, text: 'Edited' }] }), 200)
+      assert.strictEqual(await send(manager, { comments: [{ _id: other._id, removed: true }] }), 200)
+      assert.strictEqual(await send(manager, { comments: [{ _id: theirs._id, text: 'Forged' }] }), 403)
+      assert.strictEqual(await send(manager, { comments: [{ _id: theirs._id, removed: true }] }), 403)
+      for (const more of [{ [title]: 'Changed' }, { status: kind === 'issues' ? 'Closed' : 'completed' }, { $set: { [title]: 'Changed' } }]) {
+        assert.strictEqual(await send(manager, { comments: [{ text: 'x' }], ...more }), 403, `${kind} ${JSON.stringify(more)}`)
+      }
+      assert.strictEqual(await send(outsider, { comments: [{ text: 'x' }] }), 403)
+      await setMember(manager, 'Coordinator', ['tasks.read'])
+      assert.strictEqual(await send(manager, { comments: [{ text: 'x' }] }), 403, 'cannot open the record')
+      await setMember(manager, 'Client', defaultPermissionsForRole('Client'))
+      await Project.updateOne({ _id: projectId, 'team.email': manager.email }, { $set: { 'team.$.status': 'invited' } })
+      assert.strictEqual(await send(manager, { comments: [{ text: 'x' }] }), 403, 'has not joined')
+
+      const saved = await model(name).findById(doc._id).lean()
+      assert.deepStrictEqual([saved[title], saved.comments.length, saved.comments[0].text, saved.comments[1].text], ['Original', roles.length, 'From the CxA', 'Edited'])
+      assert.strictEqual(await send(owner, { comments: [{ _id: mine._id, removed: true }] }), 200)
+      /* eslint-enable no-await-in-loop */
+    }
+    // A draft is only for its author and the project's admins.
+    const draft = await model('activity').create({ projectId, name: 'Draft', status: 'draft' })
+    assert.strictEqual((await call('patch', `/api/activities/${draft._id}`, { comments: [{ text: 'x' }] }, client)).status, 404)
+  })
+
   it('lets people manage the reports they saved, and editors all of them', async () => {
     const base = `/api/projects/${projectId}/report-definitions`
     const mine = (await call('post', base, { entity: 'issues', name: 'Mine', definition: {} }, client)).body._id

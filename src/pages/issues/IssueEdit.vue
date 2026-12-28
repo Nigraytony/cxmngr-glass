@@ -1017,6 +1017,7 @@
             >
               <Comments
                 :model-value="form.comments"
+                :can-remove-any="canInProject(projectStore.currentProject, auth.user, 'issues.update')"
                 :on-add="isClosed ? undefined : onAddComment"
                 :on-edit="isClosed ? undefined : onEditComment"
                 :on-delete="isClosed ? undefined : onDeleteComment"
@@ -1528,6 +1529,8 @@ import ConflictBanner from '../../components/ConflictBanner.vue'
 import OprItemPicker from '../../components/OprItemPicker.vue'
 import OprLinkVerification from '../../components/OprLinkVerification.vue'
 import Comments from '../../components/Comments.vue'
+import { canInProject } from '../../utils/projectRole'
+import { commentsAfterSave, commentsForSave } from '../../utils/issueComments'
 import Modal from '../../components/Modal.vue'
 import Spinner from '../../components/Spinner.vue'
 import AzureAttachmentsPanel from '../../components/attachments/AzureAttachmentsPanel.vue'
@@ -2278,6 +2281,8 @@ async function save() {
         router.replace({ name: 'issues' })
         return
       }
+  // Comments are saved on their own as they are added, edited or removed.
+  delete payload.comments
   // For updates, include projectId so middleware can validate subscription
   await issues.updateIssue(id.value, payload)
     }
@@ -2438,8 +2443,8 @@ async function onAddComment(text: string) {
   const next = [ ...(form.comments || []), { userId: (auth.user as any)?._id || (auth.user as any)?.id, name, avatar, text: t, createdAt: new Date().toISOString() } ]
   try {
     const pid = isValidProjectId(form.projectId) ? String(form.projectId) : chooseProjectId()
-    await issues.updateIssue(String(iid), { projectId: pid, comments: commentsForSave(next) })
-    form.comments = next
+    const saved = await issues.updateIssue(String(iid), { projectId: pid, comments: commentsForSave(next) })
+    form.comments = commentsAfterSave(saved, next)
     ui.showSuccess('Comment added')
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to add comment')
@@ -2459,8 +2464,8 @@ async function onEditComment(comment: any, index?: number, nextText?: string) {
   next[idx] = { ...(next[idx] || {}), text: t }
   try {
     const pid = isValidProjectId(form.projectId) ? String(form.projectId) : chooseProjectId()
-    await issues.updateIssue(String(iid), { projectId: pid, comments: commentsForSave(next) })
-    form.comments = next
+    const saved = await issues.updateIssue(String(iid), { projectId: pid, comments: commentsForSave(next) })
+    form.comments = commentsAfterSave(saved, next)
     ui.showSuccess('Comment updated')
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to update comment')
@@ -2475,11 +2480,11 @@ async function onDeleteComment(comment: any, index?: number) {
   let idx = typeof index === 'number' ? index : next.findIndex((c: any) => c === comment || (c.createdAt === comment?.createdAt && c.text === comment?.text))
   if (idx < 0) idx = next.length - 1
   if (idx < 0) return
-  next.splice(idx, 1)
+  const [gone] = next.splice(idx, 1)
   try {
     const pid = isValidProjectId(form.projectId) ? String(form.projectId) : chooseProjectId()
-    await issues.updateIssue(String(iid), { projectId: pid, comments: commentsForSave(next) })
-    form.comments = next
+    const saved = await issues.updateIssue(String(iid), { projectId: pid, comments: commentsForSave(next, gone) })
+    form.comments = commentsAfterSave(saved, next)
     ui.showSuccess('Comment removed')
   } catch (e:any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to remove comment')
@@ -2633,31 +2638,6 @@ function normalizeComments(arr: any[]): any[] {
     // fallback if stored as plain string
     return { text: String(c || '') }
   })
-}
-
-// Prepare a minimal, safe comments payload for API (avoid large base64 avatars)
-function safeAvatarForSave(a?: string): string {
-  if (!a) return ''
-  const s = String(a)
-  // Filter out data URLs and overly long strings to keep payload small
-  if (s.startsWith('data:')) return ''
-  if (s.length > 1024) return ''
-  try {
-    const u = new URL(s)
-    if (u.protocol === 'http:' || u.protocol === 'https:') return s
-    return ''
-  } catch (e) {
-    return ''
-  }
-}
-function commentsForSave(arr: any[]): any[] {
-  return (arr || []).map((c: any) => ({
-    userId: c?.userId || c?.user?.id || c?.user?._id || undefined,
-    name: c?.name || '',
-    text: c?.text || c?.comment || c?.content || '',
-    createdAt: c?.createdAt || new Date().toISOString(),
-    avatar: safeAvatarForSave(c?.avatar),
-  }))
 }
 
 // Map UI values to legacy API values (case/labels) for compatibility
