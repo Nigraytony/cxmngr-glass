@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [20.x]
+        node-version: [22.x]
 
     steps:
       - name: Checkout repository
@@ -67,19 +67,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Use Node.js 20
+      - name: Use Node.js 22
+        id: setup-node
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Cache backend node modules
         uses: actions/cache@v5
         id: cache-backend-node-modules
         with:
           path: backend-api/node_modules
-          key: ${{ runner.os }}-backend-node-${{ hashFiles('backend-api/package-lock.json', 'backend-api/package.json') }}
+          key: ${{ runner.os }}-backend-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('backend-api/package-lock.json', 'backend-api/package.json') }}
           restore-keys: |
-            ${{ runner.os }}-backend-node-
+            ${{ runner.os }}-backend-node-${{ steps.setup-node.outputs.node-version }}-
 
       - name: Install backend dependencies
         # Only install when cache missed — npm ci always wipes node_modules so
@@ -99,14 +100,15 @@ jobs:
     strategy:
       matrix:
         # Node 18 is EOL (Apr 2025) and is not a frontend deploy target — the
-        # SWA production build runs on Node 20. vite-plugin-pwa's SW generation
+        # SWA production build runs on Node 22. vite-plugin-pwa's SW generation
         # also doesn't load on Node 18. See docs/offline_phase1_design.md.
-        node-version: [20]
+        node-version: [22]
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
       - name: Use Node.js
+        id: setup-node
         uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node-version }}
@@ -117,9 +119,9 @@ jobs:
         with:
           path: |
             **/node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json', '**/package.json') }}
+          key: ${{ runner.os }}-node-modules-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('**/package-lock.json', '**/package.json') }}
           restore-keys: |
-            ${{ runner.os }}-node-
+            ${{ runner.os }}-node-modules-${{ steps.setup-node.outputs.node-version }}-
 
       - name: Install deps
         run: npm ci
@@ -141,10 +143,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Use Node.js 20
+      - name: Use Node.js 22
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install deps
         run: npm ci
@@ -174,7 +176,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: 'backend-api/package-lock.json'
 
