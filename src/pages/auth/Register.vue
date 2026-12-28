@@ -23,6 +23,19 @@
       <h1 class="text-2xl font-semibold text-white drop-shadow">
         Create account
       </h1>
+      <p
+        v-if="invited"
+        class="mt-2 text-white/80 text-sm"
+      >
+        Use the email address your invitation was sent to. If you already have an account, sign in instead.
+      </p>
+      <p
+        v-if="error"
+        class="mt-2 text-sm text-rose-300"
+        role="alert"
+      >
+        {{ error }}
+      </p>
 
       <form
         class="mt-6 space-y-4 relative z-10"
@@ -107,6 +120,7 @@
 import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { INVITATIONS_ROUTE, inviteToken } from '../../utils/inviteLink'
 // removed unused axios and http imports (register uses authStore.register)
 
 const firstName = ref('')
@@ -117,6 +131,7 @@ const password = ref('')
 const router = useRouter()
 const authStore = useAuthStore()
 const error = ref('')
+const invited = Boolean(inviteToken())
 
 const submit = async () => {
   error.value = ''
@@ -137,8 +152,8 @@ const submit = async () => {
   if (result.success) {
     // Optionally auto-login after registration
     await authStore.login(email.value, password.value)
-    // Do NOT auto-accept invite tokens here. Invited users must accept explicitly from the UI after logging in.
-    router.push('/app')
+    // Do NOT auto-accept invite tokens here. Invited users accept explicitly, on the page they land on.
+    router.push(inviteToken() ? INVITATIONS_ROUTE : '/app')
   } else {
     error.value = result.error || 'Signup failed.'
   }

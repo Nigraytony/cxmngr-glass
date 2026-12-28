@@ -81,7 +81,7 @@ function describePermission(permission) {
 /** Read the person's current rights. Load it again for each round of tool calls. */
 async function loadAccess(userId, projectId) {
   const [user, project] = await Promise.all([
-    userId ? User.findById(userId).select('email role').lean() : null,
+    userId ? User.findById(userId).select('email role verifiedEmail').lean() : null,
     Project.findById(projectId).select('team').lean(),
   ])
   const answers = new Map()

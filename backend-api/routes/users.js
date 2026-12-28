@@ -179,6 +179,7 @@ async function hydrateUserProjects(userObj) {
       firstName,
       lastName,
       email,
+      verifiedEmail: '',
       password, // Will be hashed by pre-save hook
       // Security: never allow self-registration to set role or projects
       role: 'user',
@@ -633,6 +634,9 @@ router.put('/update/:_id', auth, requireObjectIdParam('_id'), async (req, res) =
       return res.status(404).send({ error: 'User not found' });
     }
 
+    // A new address has yet to be proven
+    if (payload.email && payload.email !== userDoc.email) userDoc.verifiedEmail = ''
+
     // Merge top-level fields from payload into the user document
     for (const key of Object.keys(payload)) {
       // simple assign for most fields; nested objects (contact, social_media) should be provided as objects
@@ -724,7 +728,7 @@ router.post('/forgot-password', passwordResetLimiter, async (req, res) => {
     const expiresAt = new Date(Date.now() + resetTtlMinutes * 60_000)
 
     // store token
-    const pr = new PasswordReset({ userId: user._id, token, expiresAt });
+    const pr = new PasswordReset({ userId: user._id, email: user.email, token, expiresAt });
     await pr.save();
 
     const resetUrl = `${APP_URL}/reset-password?token=${token}`;
@@ -765,6 +769,7 @@ router.post('/reset-password', passwordResetLimiter, async (req, res) => {
     if (!user) return res.status(404).send({ error: 'User not found' });
 
     user.password = newPassword;
+    if (pr.email && pr.email === user.email) user.verifiedEmail = pr.email;
     // Reset is a privileged credential change — assume the prior owner may be
     // compromised. Revoke every refresh session and bump tokenVersion so any
     // outstanding access tokens (15-min TTL) issued before the reset are also

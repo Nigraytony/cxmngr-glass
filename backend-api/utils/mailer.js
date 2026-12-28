@@ -98,6 +98,8 @@ async function sendEmailBestEffort({ to, subject, html }) {
   throw err
 }
 
+const escapeHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
 async function sendInviteEmail({ to, inviterName, projectName, acceptUrl }) {
   if (isTruthy(process.env.DISABLE_EMAIL)) {
     try {
@@ -133,9 +135,9 @@ async function sendInviteEmail({ to, inviterName, projectName, acceptUrl }) {
   }
   const html = `
     <p>Hello,</p>
-    <p>${inviterName} has invited you to join the project <strong>${projectName}</strong>.</p>
-    <p><a href="${acceptUrl}">Click here to accept the invitation and register</a>.</p>
-    <p>If you already have an account, log in first and then visit the link to accept the invite.</p>
+    <p>${escapeHtml(inviterName)} has invited you to join the project <strong>${escapeHtml(projectName)}</strong>.</p>
+    <p><a href="${acceptUrl}">Open the invitation</a> to create your account, or sign in if you have one, and accept.</p>
+    <p>This link is only for you. It confirms that this email address is yours, so please don't forward it.</p>
   `;
 
   // If SMTP credentials are not provided, write invites to a local dev log

@@ -551,6 +551,8 @@ async function accept(id) {
     if (ok) {
       ui.showSuccess('Invitation accepted')
         try { await projectStore.fetchProjects() } catch (e) { /* ignore */ }
+    } else if (invitationsStore.notice) {
+      ui.showInfo(invitationsStore.notice, { duration: 10000 })
     } else {
       ui.showError(invitationsStore.error || 'Failed to accept invitation')
     }

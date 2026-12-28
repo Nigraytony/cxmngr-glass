@@ -18,6 +18,7 @@ const User = require('../models/user');
 const plans = require('../config/plans');
 const { auth } = require('../middleware/auth');
 const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam } = require('../middleware/validate');
+const { userMatchesTeamMember } = require('../utils/projectMembership');
 
 function normalizeShortString(value, { maxLen = 128 } = {}) {
   if (value === undefined || value === null) return null;
@@ -47,7 +48,6 @@ function validateProrationBehavior(value) {
 function canManageBilling(user, project) {
   if (!user || !project) return false;
   const userId = String(user._id || user.id || '');
-  const userEmail = user.email ? String(user.email).toLowerCase() : null;
   const role = user.role || 'user';
 
   // Global roles can manage billing for all projects.
@@ -58,16 +58,7 @@ function canManageBilling(user, project) {
 
   // Project team admins can manage billing.
   const team = Array.isArray(project.team) ? project.team : [];
-  const member = team.find((t) => {
-    try {
-      if (!t) return false;
-      if (t._id && String(t._id) === userId) return true;
-      if (t.email && userEmail && String(t.email).toLowerCase() === userEmail) return true;
-      return false;
-    } catch (e) {
-      return false;
-    }
-  });
+  const member = team.find((t) => userMatchesTeamMember(t, user));
   if (member && (member.role === 'admin' || member.role === 'globaladmin')) return true;
 
   return false;
@@ -546,16 +537,7 @@ router.post('/project/:id/billing-admin', auth, async (req, res) => {
 
     // Ensure the new billing admin is part of the project team (by id or email).
     const team = Array.isArray(project.team) ? project.team : [];
-    const inTeam = team.some((t) => {
-      try {
-        if (!t) return false;
-        if (t._id && String(t._id) === String(newUser._id)) return true;
-        if (t.email && String(t.email).toLowerCase() === String(newUser.email).toLowerCase()) return true;
-        return false;
-      } catch (e) {
-        return false;
-      }
-    });
+    const inTeam = team.some((t) => userMatchesTeamMember(t, newUser));
     if (!inTeam) return res.status(400).json({ error: 'User must be a project member to become billing admin' });
 
     // Persist billing admin locally

@@ -25,6 +25,7 @@ const { applyClientId } = require('../utils/clientId')
 const { mergeComments } = require('../utils/comments')
 const { resolveLinkedIssues } = require('../utils/linkedIssues')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { userMatchesTeamMember } = require('../utils/projectMembership')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
 // Note: some routes use `:id` for project-scoped entities (activityId); those are ObjectIds.
@@ -60,17 +61,7 @@ async function isProjectAdminLike(req, projectId) {
     if (!pid || !mongoose.Types.ObjectId.isValid(pid)) return false
     const project = await Project.findById(pid).select('team').lean()
     if (!project || !Array.isArray(project.team)) return false
-    const uid = String(req.user && (req.user._id || req.user.id) || '').trim()
-    const email = String(req.user && req.user.email || '').trim().toLowerCase()
-    if (!uid && !email) return false
-    const member = project.team.find((t) => {
-      if (!t) return false
-      const mid = String(t._id || t.id || '').trim()
-      if (uid && mid && mid === uid) return true
-      const me = String(t.email || '').trim().toLowerCase()
-      if (email && me && me === email) return true
-      return false
-    })
+    const member = project.team.find((t) => userMatchesTeamMember(t, req.user))
     if (!member) return false
     const mr = String(member.role || '').trim().toLowerCase()
     return mr === 'admin' || mr === 'cxa'

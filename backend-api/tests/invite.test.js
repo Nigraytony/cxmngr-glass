@@ -109,14 +109,14 @@ describe('Invite flow integration', function () {
       .set('Authorization', `Bearer ${inviteeToken}`);
     if (myInvites.status !== 200) throw new Error('my-invites failed: ' + JSON.stringify(myInvites.body));
     assert(Array.isArray(myInvites.body), 'my-invites should return an array');
-    const foundInvite = myInvites.body.find((i) => i.token === inviteObj.token || String(i.project._id) === String(project._id));
+    const foundInvite = myInvites.body.find((i) => String(i.project._id) === String(project._id));
     assert(foundInvite, 'invite should be present in my-invites for the registered invitee');
 
     // 6) Accept the invite by token as the authenticated invitee
     const acceptRes = await withCsrf(request(app)
       .post('/api/projects/accept-invite'))
       .set('Authorization', `Bearer ${inviteeToken}`)
-      .send({ token: inviteObj.token });
+      .send({ token: mailSpy.token(inviteObj.email) });
     if (acceptRes.status !== 200) throw new Error('accept-invite failed: ' + JSON.stringify(acceptRes.body));
     assert(acceptRes.body.message && acceptRes.body.message.toLowerCase().includes('invite accepted'), 'expected invite accepted response');
 
@@ -225,7 +225,7 @@ describe('Invite flow integration', function () {
     const accept = await withCsrf(request(app)
       .post('/api/projects/accept-invite'))
       .set('Authorization', `Bearer ${attackerToken}`)
-      .send({ token: inviteObj.token });
+      .send({ token: mailSpy.token(inviteObj.email) });
     assert(accept.status === 403, `expected 403 for token-based email mismatch, got ${accept.status} ${JSON.stringify(accept.body)}`);
     assert(accept.body && accept.body.error && accept.body.error.toLowerCase().includes('invite email mismatch'));
 
@@ -234,7 +234,7 @@ describe('Invite flow integration', function () {
       .get(`/api/projects/${project._id}/invites`)
       .set('Authorization', `Bearer ${inviterToken}`);
     assert(invitesAfter.status === 200);
-    const sameInvite = invitesAfter.body.find((i) => i.token === inviteObj.token);
+    const sameInvite = invitesAfter.body.find((i) => i._id === inviteObj._id);
     assert(sameInvite && sameInvite.accepted !== true, 'invite must remain pending after a rejected accept');
   });
 
@@ -278,14 +278,14 @@ describe('Invite flow integration', function () {
     const accept1 = await withCsrf(request(app)
       .post('/api/projects/accept-invite'))
       .set('Authorization', `Bearer ${inviteeToken}`)
-      .send({ token: inviteObj.token });
+      .send({ token: mailSpy.token(inviteObj.email) });
     assert(accept1.status === 200);
 
     // accept again -> should be 400 (already accepted)
     const accept2 = await withCsrf(request(app)
       .post('/api/projects/accept-invite'))
       .set('Authorization', `Bearer ${inviteeToken}`)
-      .send({ token: inviteObj.token });
+      .send({ token: mailSpy.token(inviteObj.email) });
     assert(accept2.status === 400 || accept2.status === 409, `expected 400/409 for already accepted, got ${accept2.status}`);
     assert(accept2.body && accept2.body.error && (accept2.body.error.toLowerCase().includes('already accepted') || accept2.body.error.toLowerCase().includes('accepted')));
   });
@@ -551,7 +551,7 @@ describe('Invite flow integration', function () {
     const accept = await withCsrf(request(app)
       .post('/api/projects/accept-invite'))
       .set('Authorization', `Bearer ${token}`)
-      .send({ token: inviteObj.token });
+      .send({ token: mailSpy.token(inviteObj.email) });
     assert(accept.status === 200);
 
     // verify project has member with copied permissions
@@ -617,5 +617,139 @@ describe('Invite flow integration', function () {
       .set('Authorization', `Bearer ${inviterToken}`);
     const m2 = (projectFinal.body.team || []).find((t) => String(t._id) === String(memberId) || String((t.email || '')).toLowerCase() === 'perm-member@example.com');
     assert(m2 && Array.isArray(m2.permissions) && m2.permissions.includes('issues.delete'));
+  });
+
+  describe('access through an invitation', () => {
+    const call = (method, path, body, who) => withCsrf(request(app)[method](path)).set('Authorization', `Bearer ${who.token}`).send(body);
+    const users = () => mongoose.model('User');
+    const projects = () => mongoose.model('Project');
+    async function register(email) {
+      const r = await withCsrf(request(app).post('/api/users/register')).send({ email, password: 'password123', firstName: 'F', lastName: 'L', company: 'C' });
+      assert.strictEqual(r.status, 201);
+      return { email, id: r.body.user._id, token: r.body.accessToken };
+    }
+    async function setup() {
+      const owner = await register('owner@example.com');
+      const { body: project } = await call('post', '/api/projects', { name: 'P', client: 'C' }, owner);
+      const invite = async (email, role = 'admin') => {
+        const r = await call('post', '/api/projects/addUser', { projectId: project._id, email, role }, owner);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        return r.body.inviteId;
+      };
+      const sees = async (who) => {
+        const one = (await call('get', `/api/issues?projectId=${project._id}`, undefined, who)).status;
+        const list = (await call('get', '/api/projects', undefined, who)).body.items;
+        assert.strictEqual(one === 200, list.length > 0, 'the project list and the project disagree');
+        return one === 200;
+      };
+      return { owner, project, invite, sees, accept: (id, who, body = {}) => call('post', `/api/projects/invitations/${id}/accept`, body, who) };
+    }
+
+    it('gives nothing before it is accepted, with or without an account', async () => {
+      const { invite, sees } = await setup();
+      const existing = await register('existing@example.com');
+      await invite('existing@example.com');
+      assert(mailSpy.token('existing@example.com'), 'people with an account are emailed too');
+      await invite('new@example.com');
+      const fresh = await register('new@example.com');
+      assert.strictEqual(await sees(existing), false);
+      assert.strictEqual(await sees(fresh), false);
+    });
+
+    it('needs the emailed link when the address is unproven', async () => {
+      const { invite, sees, accept } = await setup();
+      const id = await invite('new@example.com');
+      const who = await register('new@example.com');
+      mailSpy.reset();
+      const r = await accept(id, who);
+      assert.strictEqual(r.status, 403);
+      assert.strictEqual(r.body.code, 'EMAIL_CONFIRMATION_SENT');
+      assert(!JSON.stringify(r.body).includes(mailSpy.token('new@example.com')), 'the token must only be in the email');
+      assert.strictEqual(await sees(who), false);
+      assert.strictEqual((await accept(id, who, { token: 'a'.repeat(40) })).status, 403);
+
+      assert.strictEqual((await accept(id, who, { token: mailSpy.token('new@example.com') })).status, 200);
+      assert.strictEqual(await sees(who), true);
+    });
+
+    it('asks only once per address', async () => {
+      const { owner, invite, accept } = await setup();
+      const id = await invite('new@example.com');
+      const who = await register('new@example.com');
+      assert.strictEqual((await accept(id, who, { token: mailSpy.token('new@example.com') })).status, 200);
+      const { body: second } = await call('post', '/api/projects', { name: 'Q', client: 'C' }, owner);
+      const { body } = await call('post', '/api/projects/addUser', { projectId: second._id, email: who.email, role: 'user' }, owner);
+      assert.strictEqual((await accept(body.inviteId, who)).status, 200);
+
+      // Another address has to be proven again.
+      const changed = await call('put', `/api/users/update/${who.id}`, { email: 'other@example.com', verifiedEmail: 'other@example.com' }, who);
+      assert.strictEqual(changed.status, 200);
+      const { body: third } = await call('post', '/api/projects', { name: 'R', client: 'C' }, owner);
+      const other = await call('post', '/api/projects/addUser', { projectId: third._id, email: 'other@example.com', role: 'user' }, owner);
+      assert.strictEqual((await accept(other.body.inviteId, who)).status, 403);
+    });
+
+    it("never shows the link's token to managers or invitees", async () => {
+      const { owner, project, invite } = await setup();
+      await invite('new@example.com');
+      const who = await register('new@example.com');
+      const secret = mailSpy.token('new@example.com');
+      for (const [path, reader] of [[`/api/projects/${project._id}/invites`, owner], [`/api/projects/${project._id}`, owner], ['/api/projects/my-invites', who]]) {
+        // eslint-disable-next-line no-await-in-loop
+        const r = await call('get', path, undefined, reader);
+        assert.strictEqual(r.status, 200);
+        assert(!JSON.stringify(r.body).includes(secret), path);
+      }
+    });
+
+    it('a password reset proves the address it was sent to, and no other', async () => {
+      const { invite, accept } = await setup();
+      const id = await invite('victim@example.com');
+      const PasswordReset = mongoose.model('PasswordReset');
+      const reset = async (email) => {
+        await withCsrf(request(app).post('/api/users/forgot-password')).send({ email });
+        return (await PasswordReset.findOne({}).sort({ _id: -1 }).lean()).token;
+      };
+      const login = async (email) => (await withCsrf(request(app).post('/api/users/login')).send({ email, password: 'password456' })).body.accessToken;
+      const useReset = async (token) => assert.strictEqual((await withCsrf(request(app).post('/api/users/reset-password')).send({ token, newPassword: 'password456' })).status, 200);
+
+      const who = await register('mine@example.com');
+      const token = await reset('mine@example.com');
+      await call('put', `/api/users/update/${who.id}`, { email: 'victim@example.com' }, who);
+      await useReset(token);
+      who.token = await login('victim@example.com');
+      assert.strictEqual((await accept(id, who)).status, 403);
+
+      await useReset(await reset('victim@example.com'));
+      who.token = await login('victim@example.com');
+      assert.strictEqual((await accept(id, who)).status, 200);
+    });
+
+    it('matches members by account, and by email only where no account is named', async () => {
+      const { owner, project, sees } = await setup();
+      const add = (entry) => projects().updateOne({ _id: project._id }, { $push: { team: { role: 'admin', status: 'active', ...entry } } });
+      // The member changed address; someone else then registered with the old one.
+      await add({ _id: owner.id, email: 'old@example.com' });
+      const reused = await register('old@example.com');
+      const issues = (who) => call('get', `/api/issues?projectId=${project._id}`, undefined, who).then((r) => r.status);
+      assert.strictEqual(await sees(reused), false);
+
+      await add({ email: 'legacy@example.com' });
+      const legacy = await register('legacy@example.com');
+      assert.strictEqual(await issues(legacy), 403, 'a new account has yet to prove the address');
+      await users().updateOne({ _id: legacy.id }, { $unset: { verifiedEmail: 1 } });
+      assert.strictEqual(await issues(legacy), 200, 'accounts from before keep their access');
+    });
+
+    it('keeps the role a manager set while the invitation was open', async () => {
+      const { project, invite, accept } = await setup();
+      await register('new@example.com').then(async (who) => {
+        const id = await invite('new@example.com', 'admin');
+        await projects().updateOne({ _id: project._id, 'team.email': who.email }, { $set: { 'team.$.role': 'Client', 'team.$.permissions': ['issues.read'] } });
+        assert.strictEqual((await accept(id, who, { token: mailSpy.token(who.email) })).status, 200);
+        const member = (await projects().findById(project._id).lean()).team.find((t) => t.email === who.email);
+        assert.deepStrictEqual([member.role, member.permissions, member.status], ['Client', ['issues.read'], 'active']);
+      });
+    });
   });
 });

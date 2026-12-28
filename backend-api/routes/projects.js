@@ -31,6 +31,7 @@ const plans = require('../config/plans')
 const standardTeamRoles = require('../config/standardTeamRoles')
 const { ensureDefaultProjectRoleTemplates } = require('../utils/defaultProjectRoleTemplates')
 const { getStripe: getRestoreStripe, canManageBilling, findLiveActiveSubscription, buildRestoreCheckoutUrl } = require('../utils/restoreBilling')
+const { INVITED, hasProvenEmail, isGlobalAdmin, isProjectMember, userMatchesTeamMember } = require('../utils/projectMembership')
 const restoreStripe = getRestoreStripe()
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
@@ -109,11 +110,6 @@ const LIST_SORT_FIELDS = new Set([
   'startDate',
 ])
 
-function isGlobalAdmin(user) {
-  const role = String(user && user.role || '').trim()
-  return role === 'globaladmin' || role === 'superadmin'
-}
-
 function isSubscriptionActive(project) {
   if (!project) return false
   if (project.isActive === true) return true
@@ -128,20 +124,40 @@ async function requireProjectMember(req, res, next) {
     if (!mongoose.Types.ObjectId.isValid(projectId)) return res.status(400).send({ error: 'Invalid project id' })
     const project = await Project.findById(projectId).select('team users').lean()
     if (!project) return res.status(404).send({ error: 'Project not found' })
-    if (isGlobalAdmin(req.user)) return next()
-
-    const userId = String(req.user && (req.user._id || req.user.id) || '')
-    const email = String(req.user && req.user.email || '').toLowerCase()
-    const team = Array.isArray(project.team) ? project.team : []
-    const users = Array.isArray(project.users) ? project.users : []
-    const member =
-      team.some((m) => String(m && (m._id || m.id) || '') === userId || String(m && m.email || '').toLowerCase() === email) ||
-      users.some((u) => String(u) === userId)
-    if (!member) return res.status(403).send({ error: 'Forbidden' })
+    if (!isProjectMember(project, req.user)) return res.status(403).send({ error: 'Forbidden' })
     return next()
   } catch (e) {
     return res.status(500).send({ error: 'Failed to authorize project access' })
   }
+}
+
+// Runs `fn(session)` in a transaction, or with no session where the database
+// doesn't support them (a standalone server).
+async function inTransaction(fn) {
+  let isReplica = false
+  try {
+    const admin = mongoose.connection.db.admin()
+    let info = null
+    try { info = await admin.command({ hello: 1 }) } catch (e) { info = await admin.command({ isMaster: 1 }) }
+    isReplica = !!(info && info.setName)
+  } catch (e) { /* treat as standalone */ }
+  if (!isReplica) return fn(null)
+
+  const session = await mongoose.startSession()
+  try {
+    let result
+    await session.withTransaction(async () => { result = await fn(session) })
+    return result
+  } finally {
+    session.endSession()
+  }
+}
+
+// The link proves who owns the address, so it goes nowhere but there: never
+// return an invitation's token from the API.
+function emailInvite(invite, projectName, inviterName) {
+  const acceptUrl = `${process.env.APP_URL || 'http://localhost:5173'}/register?invite=${invite.token}`
+  return sendInviteEmail({ to: invite.email, inviterName: inviterName || 'A colleague', projectName, acceptUrl })
 }
 
 function ensureTeamCapacity(project) {
@@ -389,11 +405,11 @@ router.get('/', auth, async (req, res) => {
       const or = [];
       // Prefer ObjectId matches when valid
       if (mongoose.Types.ObjectId.isValid(memberId)) {
-        or.push({ team: { $elemMatch: { _id: new mongoose.Types.ObjectId(memberId) } } });
+        or.push({ team: { $elemMatch: { _id: new mongoose.Types.ObjectId(memberId), status: { $ne: INVITED } } } });
         or.push({ users: new mongoose.Types.ObjectId(memberId) });
       }
       // Also support string-stored ids (defensive)
-      or.push({ team: { $elemMatch: { _id: memberId } } });
+      or.push({ team: { $elemMatch: { _id: memberId, status: { $ne: INVITED } } } });
       or.push({ users: memberId });
 
       // Also include projects referenced on the User record (some records
@@ -476,7 +492,6 @@ router.get('/my-invites', auth, async (req, res) => {
     const result = invites.map(i => ({
       id: String(i._id),
       email: i.email,
-      token: i.token,
       createdAt: i.createdAt,
       project: projMap[String(i.projectId)] || { _id: i.projectId },
     }));
@@ -762,9 +777,6 @@ const crypto = require('crypto');
 const { sendInviteEmail } = require('../utils/mailer');
 
 router.post('/addUser', auth, requirePermission('projects.users.manage', { projectParam: 'projectId' }), requireActiveProject, async (req, res) => {
-  // Support environments without Mongo replica set by attempting to detect transaction support.
-  let session = null;
-  let txResult = null;
   try {
     // Basic request validation (avoid cast errors and missing required fields)
     if (!req.body || !req.body.projectId) return res.status(400).send({ error: 'projectId is required' })
@@ -786,313 +798,50 @@ router.post('/addUser', auth, requirePermission('projects.users.manage', { proje
       }
     }
 
-    // Detect if server is replica set (supports transactions)
-    let isReplica = false;
-    try {
-      const admin = mongoose.connection.db.admin();
-      let info = null;
-      try { info = await admin.command({ hello: 1 }) } catch (e) { info = await admin.command({ isMaster: 1 }) }
-      isReplica = !!(info && info.setName);
-    } catch (e) {
-      isReplica = false;
-    }
+    const { invite, projectName } = await inTransaction(async (session) => {
+      const project = await Project.findById(req.body.projectId).session(session)
+      if (!project) throw { status: 404, error: 'Project not found' }
+      if (project.team.some((t) => String(t.email).toLowerCase() === email)) throw { status: 400, error: 'User is already on the project' }
+      ensureTeamCapacity(project)
 
-    if (isReplica) {
-      session = await mongoose.startSession();
-      await session.withTransaction(async () => {
-        const project = await Project.findById(req.body.projectId).session(session);
-        if (!project) {
-          throw { status: 404, error: 'Project not found' };
-        }
-        // find user by email if they exist in the database
-        const user = await User.findOne({ email: req.body.email }).session(session);
-        // If user exists, add them directly (if not already present)
-        if (user) {
-          const userExists = project.team.some((u) => String(u.email).toLowerCase() === String(req.body.email).toLowerCase());
-          if (userExists) throw { status: 400, error: 'User is already on the project' };
-          // Determine if a role template was selected and copy its permissions
-          let memberPermissions = [];
-          try {
-            const tplId = req.body.roleTemplateId || req.body.templateId || req.body.roleTemplate || null;
-            if (tplId) {
-              const tpl = (project.roleTemplates || []).find((r) => String(r._id) === String(tplId) || String(r._id) === String((tplId && tplId.toString && tplId.toString())) );
-              if (tpl && Array.isArray(tpl.permissions)) memberPermissions = tpl.permissions.slice();
-            } else if (req.body.role) {
-              // allow selecting template by role name
-              const tpl = (project.roleTemplates || []).find((r) => String(r.name) === String(req.body.role));
-              if (tpl && Array.isArray(tpl.permissions)) memberPermissions = tpl.permissions.slice();
-            }
-          } catch (e) {
-            // best-effort; continue without template if lookup fails
-          }
+      const templateId = req.body.roleTemplateId || req.body.templateId || req.body.roleTemplate
+      const template = (project.roleTemplates || []).find((t) => (templateId ? String(t._id) === String(templateId) : String(t.name) === String(req.body.role)))
+      const role = (template && template.name) || req.body.role || 'user'
+      const permissions = template && Array.isArray(template.permissions) ? template.permissions.slice() : []
 
-          // Enforce plan team limit
-          ensureTeamCapacity(project);
-          // Add an invited entry for existing users; they must accept to become active.
-          project.team.push({
-            _id: user._id,
-            firstName: user.firstName,
-            lastName: user.lastName,
-            email: user.email,
-            company: user.contact?.company || req.body.company || '',
-            role: req.body.role,
-            permissions: memberPermissions,
-            status: 'invited',
-          });
-          await project.save({ session });
-          // Persist an Invitation document as well so the invitee can accept/decline
-          // via the standard invitations API. Avoid creating duplicate invites.
-          try {
-            const emailRegex = buildExactCaseInsensitiveRegex(req.body.email)
-            if (!emailRegex) throw new Error('Invalid invite email')
-            let existingInvite = await Invitation.findOne({ projectId: project._id, email: { $regex: emailRegex }, accepted: false }).session(session);
-            if (!existingInvite) {
-              let created = null
-              for (let attempt = 0; attempt < 5; attempt++) {
-                const token = crypto.randomBytes(20).toString('hex')
-                const invitePayload = { email: req.body.email, projectId: project._id, inviterId: (req.user && (req.user._id || req.user.id)), token }
-                try {
-                  if (req.body.roleTemplateId || req.body.templateId) {
-                    const chosenId = req.body.roleTemplateId || req.body.templateId
-                    invitePayload.roleTemplateId = chosenId
-                    const tpl = (project.roleTemplates || []).find((r) => String(r._id) === String(chosenId) || String(r._id) === String((chosenId && chosenId.toString && chosenId.toString())) )
-                    if (tpl) invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] }
-                  } else if (req.body.role) {
-                    const tpl = (project.roleTemplates || []).find((r) => String(r.name) === String(req.body.role))
-                    if (tpl) invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] }
-                  }
-                } catch (e) {}
-                const invDoc = new Invitation(invitePayload)
-                try {
-                  await invDoc.save({ session })
-                  created = invDoc
-                  existingInvite = created
-                  break
-                } catch (saveErr) {
-                  if (saveErr && saveErr.code === 11000 && /token/.test(String(saveErr.message))) {
-                    if (attempt === 4) throw saveErr
-                    continue
-                  }
-                  throw saveErr
-                }
-              }
-            }
-          } catch (invErr) {
-            console.error('failed to create Invitation for existing user (transaction)', invErr)
-          }
-          // Do NOT add the project to the user's `projects` list yet — that should
-          // happen when they accept the invitation.
-          txResult = { status: 200, body: { message: 'User invited to project' } }
-          return
-        }
-
-        // user does not exist: create an invitation
-        const inviterId = req.user && (req.user._id || req.user.id);
-        // generate a unique token and guard against rare duplicate-key collisions
-        let invite = null;
-        for (let attempt = 0; attempt < 5; attempt++) {
-          const token = crypto.randomBytes(20).toString('hex');
-          // Persist chosen template id/snapshot on the invite so it can be applied upon acceptance
-          const invitePayload = { email: req.body.email, projectId: project._id, inviterId, token };
-          try {
-            if (req.body.roleTemplateId || req.body.templateId) {
-              const chosenId = req.body.roleTemplateId || req.body.templateId;
-              invitePayload.roleTemplateId = chosenId;
-              // try to snapshot permissions from project templates
-              const tpl = (project.roleTemplates || []).find((r) => String(r._id) === String(chosenId) || String(r._id) === String((chosenId && chosenId.toString && chosenId.toString())) );
-              if (tpl) invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] };
-            } else if (req.body.role) {
-              const tpl = (project.roleTemplates || []).find((r) => String(r.name) === String(req.body.role));
-              if (tpl) {
-                invitePayload.roleTemplateId = tpl._id;
-                invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] };
-              }
-            }
-          } catch (e) {
-            // best-effort; continue without template info if lookup fails
-          }
-
-          invite = new Invitation(invitePayload);
-          try {
-            await invite.save({ session });
-            // Add a lightweight invited member entry to the project.team so
-            // the invitee appears in project membership lists before they
-            // accept. Use the transaction session so this write is atomic.
-            try {
-              const invitedMember = {
-                firstName: (req.body && req.body.firstName) ? String(req.body.firstName).trim() : '',
-                lastName: (req.body && req.body.lastName) ? String(req.body.lastName).trim() : '',
-                email: String(req.body.email).trim().toLowerCase(),
-                company: req.body.company || '',
-                role: (invitePayload.roleTemplateSnapshot && invitePayload.roleTemplateSnapshot.name) || req.body.role || 'user',
-                permissions: (invitePayload.roleTemplateSnapshot && Array.isArray(invitePayload.roleTemplateSnapshot.permissions)) ? invitePayload.roleTemplateSnapshot.permissions.slice() : [],
-                status: 'invited',
-              };
-              ensureTeamCapacity(project);
-              project.team.push(invitedMember);
-              await project.save({ session });
-            } catch (pushErr) {
-              // Best-effort: if adding the invited team entry fails, log but don't
-              // fail the whole transaction since invitation itself is primary.
-              console.error('failed to add invited team entry (transaction)', pushErr);
-            }
-            break; // success
-          } catch (saveErr) {
-            // If duplicate key on token, try again; otherwise rethrow
-            if (saveErr && saveErr.code === 11000 && /token/.test(String(saveErr.message))) {
-              invite = null;
-              if (attempt === 4) throw saveErr;
-              // else generate another token and retry
-              continue;
-            }
-            throw saveErr;
-          }
-        }
-
-        // send invite email with accept link (do not run in transaction because external IO shouldn't be in tx)
-        const acceptUrl = `${process.env.APP_URL || 'http://localhost:5173'}/register?invite=${invite && invite.token}`;
-        try {
-          await sendInviteEmail({ to: req.body.email, inviterName: req.body.inviterName || 'A colleague', projectName: project.name, acceptUrl });
-        } catch (mailErr) {
-          console.error('sendInviteEmail error', mailErr);
-          // don't fail the entire request if email fails; invite persisted in DB via transaction
-        }
-
-        txResult = { status: 200, body: { message: 'Invitation sent', inviteId: invite._id } }
+      // The entry shows who was invited; it gives no access until they accept.
+      const user = await User.findOne({ email }).session(session)
+      project.team.push({
+        ...(user ? { _id: user._id } : {}),
+        firstName: user ? user.firstName : String(req.body.firstName || '').trim(),
+        lastName: user ? user.lastName : String(req.body.lastName || '').trim(),
+        email,
+        company: (user && user.contact && user.contact.company) || req.body.company || '',
+        role,
+        permissions,
+        status: INVITED,
       })
-      session.endSession();
-      if (txResult) return res.status(txResult.status).send(txResult.body)
-      // fallback
-      return res.status(200).send({ message: 'OK' })
-    }
+      await project.save({ session })
 
-    // Non-replica fallback: run the same logic without transactions/session
-    {
-      const project = await Project.findById(req.body.projectId);
-      if (!project) {
-        return res.status(404).send({ error: 'Project not found' });
-      }
-      const user = await User.findOne({ email: req.body.email });
-      if (user) {
-        const userExists = project.team.some((u) => String(u.email).toLowerCase() === String(req.body.email).toLowerCase());
-        if (userExists) return res.status(400).send({ error: 'User is already on the project' });
-        let memberPermissions = [];
-        try {
-          const tplId = req.body.roleTemplateId || req.body.templateId || req.body.roleTemplate || null;
-          if (tplId) {
-            const tpl = (project.roleTemplates || []).find((r) => String(r._id) === String(tplId) || String(r._id) === String((tplId && tplId.toString && tplId.toString())) );
-            if (tpl && Array.isArray(tpl.permissions)) memberPermissions = tpl.permissions.slice();
-          } else if (req.body.role) {
-            const tpl = (project.roleTemplates || []).find((r) => String(r.name) === String(req.body.role));
-            if (tpl && Array.isArray(tpl.permissions)) memberPermissions = tpl.permissions.slice();
-          }
-        } catch (e) {}
-        // Add existing user as invited; do not add to user's projects until acceptance
-        project.team.push({
-          _id: user._id,
-          firstName: user.firstName,
-          lastName: user.lastName,
-          email: user.email,
-          company: user.contact?.company || req.body.company || '',
-          role: req.body.role,
-          permissions: memberPermissions,
-          status: 'invited',
-        });
-        await project.save();
-        // Create an Invitation document so the invited user sees a pending invite
-        try {
-          const emailRegex = buildExactCaseInsensitiveRegex(req.body.email)
-          if (!emailRegex) throw new Error('Invalid invite email')
-          let existingInvite = await Invitation.findOne({ projectId: project._id, email: { $regex: emailRegex }, accepted: false });
-          if (!existingInvite) {
-            let created = null
-            for (let attempt = 0; attempt < 5; attempt++) {
-              const token = crypto.randomBytes(20).toString('hex')
-              const invitePayload = { email: req.body.email, projectId: project._id, inviterId: (req.user && (req.user._id || req.user.id)), token }
-              try {
-                if (req.body.roleTemplateId || req.body.templateId) {
-                  const chosenId = req.body.roleTemplateId || req.body.templateId
-                  invitePayload.roleTemplateId = chosenId
-                  const tpl = (project.roleTemplates || []).find((r) => String(r._id) === String(chosenId) || String(r._id) === String((chosenId && chosenId.toString && chosenId.toString())) );
-                  if (tpl) invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] };
-                } else if (req.body.role) {
-                  const tpl = (project.roleTemplates || []).find((r) => String(r.name) === String(req.body.role));
-                  if (tpl) invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] };
-                }
-              } catch (e) {}
-              const invDoc = new Invitation(invitePayload);
-              try {
-                await invDoc.save();
-                created = invDoc; existingInvite = created; break;
-              } catch (saveErr) {
-                if (saveErr && saveErr.code === 11000 && /token/.test(String(saveErr.message))) { if (attempt === 4) throw saveErr; continue }
-                throw saveErr;
-              }
-            }
-          }
-        } catch (invErr) {
-          console.error('failed to create Invitation for existing user', invErr);
-        }
-        return res.status(200).send({ message: 'User invited to project' })
-      }
+      // One open invitation per person: an older one would carry an older role.
+      await Invitation.deleteMany({ projectId: project._id, email, accepted: false }).session(session)
+      const created = new Invitation({
+        email,
+        projectId: project._id,
+        inviterId: req.user._id,
+        token: crypto.randomBytes(20).toString('hex'),
+        ...(template ? { roleTemplateId: template._id, roleTemplateSnapshot: { name: role, permissions } } : {}),
+      })
+      await created.save({ session })
+      return { invite: created, projectName: project.name }
+    })
 
-      // create invite
-      let invite = null;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const token = crypto.randomBytes(20).toString('hex');
-        const invitePayload = { email: req.body.email, projectId: project._id, inviterId: (req.user && (req.user._id || req.user.id)), token };
-        try {
-          if (req.body.roleTemplateId || req.body.templateId) {
-            const chosenId = req.body.roleTemplateId || req.body.templateId;
-            invitePayload.roleTemplateId = chosenId;
-            const tpl = (project.roleTemplates || []).find((r) => String(r._id) === String(chosenId) || String(r._id) === String((chosenId && chosenId.toString && chosenId.toString())) );
-            if (tpl) invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] };
-          } else if (req.body.role) {
-            const tpl = (project.roleTemplates || []).find((r) => String(r.name) === String(req.body.role));
-            if (tpl) {
-              invitePayload.roleTemplateId = tpl._id;
-              invitePayload.roleTemplateSnapshot = { name: tpl.name, permissions: Array.isArray(tpl.permissions) ? tpl.permissions.slice() : [] };
-            }
-          }
-        } catch (e) {}
-
-        invite = new Invitation(invitePayload);
-        try {
-          await invite.save();
-          // Best-effort: add invited member entry to project.team so the
-          // invitee is visible in membership lists before acceptance.
-          try {
-            const invitedMember = {
-              firstName: (req.body && req.body.firstName) ? String(req.body.firstName).trim() : '',
-              lastName: (req.body && req.body.lastName) ? String(req.body.lastName).trim() : '',
-              email: String(req.body.email).trim().toLowerCase(),
-              company: req.body.company || '',
-              role: (invitePayload.roleTemplateSnapshot && invitePayload.roleTemplateSnapshot.name) || req.body.role || 'user',
-              permissions: (invitePayload.roleTemplateSnapshot && Array.isArray(invitePayload.roleTemplateSnapshot.permissions)) ? invitePayload.roleTemplateSnapshot.permissions.slice() : [],
-              status: 'invited',
-            };
-            ensureTeamCapacity(project);
-            project.team.push(invitedMember);
-            await project.save();
-          } catch (pushErr) {
-            console.error('failed to add invited team entry (non-transactional)', pushErr);
-          }
-          break;
-        } catch (saveErr) {
-          if (saveErr && saveErr.code === 11000 && /token/.test(String(saveErr.message))) {
-            invite = null; if (attempt === 4) throw saveErr; continue;
-          }
-          throw saveErr;
-        }
-      }
-      const acceptUrl = `${process.env.APP_URL || 'http://localhost:5173'}/register?invite=${invite && invite.token}`;
-      try { await sendInviteEmail({ to: req.body.email, inviterName: req.body.inviterName || 'A colleague', projectName: project.name, acceptUrl }) } catch (mailErr) { console.error('sendInviteEmail error', mailErr) }
-      return res.status(200).send({ message: 'Invitation sent', inviteId: invite._id })
-    }
+    // The invitation stands even if the email fails; it can be sent again.
+    try { await emailInvite(invite, projectName, req.body.inviterName) } catch (mailErr) { console.error('sendInviteEmail error', mailErr) }
+    return res.status(200).send({ message: 'Invitation sent', inviteId: invite._id })
   } catch (error) {
-    try { if (session) session.endSession() } catch (e) {}
-    if (error && error.status) return res.status(error.status).send({ error: error.error || 'Error' })
-    console.error('addUser transaction error', error && error.stack ? error.stack : error);
+    if (error && error.status) return res.status(error.status).send({ error: error.error || error.message || 'Error' })
+    console.error('addUser error', error && error.stack ? error.stack : error);
     if (process.env.NODE_ENV !== 'production') {
       const detail = error && (error.message || JSON.stringify(error))
       return res.status(400).send({ error: 'Failed to add user or create invite', details: detail })
@@ -1101,297 +850,104 @@ router.post('/addUser', auth, requirePermission('projects.users.manage', { proje
   }
 });
 
-// Accept invitation: authenticated users can accept an invite token and be added to the project
-router.post('/accept-invite', auth, async (req, res) => {
-  // Support standalone Mongo by detecting replica set support and
-  // falling back to a non-transactional path if transactions are not available.
-  let session = null;
+/**
+ * Accept the invitation matching `filter`. Whoever accepts must have shown that
+ * the invited address is theirs: by `token`, which is only ever emailed there,
+ * or earlier. Otherwise anyone could register with that address and join.
+ */
+async function acceptInvitation(req, res, filter, token) {
   try {
-    const token = normalizeInviteToken(req.body && req.body.token)
-    // Treat malformed/unknown tokens as "not found" to avoid leaking validation details.
-    if (!token) return res.status(404).send({ error: 'Invite not found' })
+    let unproven = null
+    const projectId = await inTransaction(async (session) => {
+      const invite = await Invitation.findOne(filter).session(session)
+      if (!invite) throw { status: 404, error: 'Invite not found' }
+      const user = await User.findById(req.user._id).session(session)
+      if (!user) throw { status: 404, error: 'User not found' }
+      const email = String(user.email).toLowerCase()
+      if (email !== String(invite.email).toLowerCase()) throw { status: 403, error: 'Invite email mismatch' }
+      if (invite.accepted) throw { status: 400, error: 'Invite already accepted' }
 
-    // detect replica set
-    let isReplica = false;
-    try {
-      const admin = mongoose.connection.db.admin();
-      let info = null;
-      try { info = await admin.command({ hello: 1 }) } catch (e) { info = await admin.command({ isMaster: 1 }) }
-      isReplica = !!(info && info.setName);
-    } catch (e) { isReplica = false }
+      const project = await Project.findById(invite.projectId).session(session)
+      if (!project) throw { status: 404, error: 'Project not found' }
+      if (!isSubscriptionActive(project)) throw { status: 402, error: 'Project subscription inactive or payment required' }
 
-    if (isReplica) {
-      session = await mongoose.startSession();
-      let txResult = null
-      await session.withTransaction(async () => {
-        const invite = await Invitation.findOne({ token }).session(session);
-        if (!invite) throw { status: 404, error: 'Invite not found' };
-        if (invite.accepted) throw { status: 400, error: 'Invite already accepted' };
-
-        const project = await Project.findById(invite.projectId).session(session);
-        if (!project) throw { status: 404, error: 'Project not found' };
-        if (!isSubscriptionActive(project)) throw { status: 402, error: 'Project subscription inactive or payment required' }
-
-        const user = await User.findById(req.user && (req.user._id || req.user.id)).session(session);
-        if (!user) throw { status: 404, error: 'User not found' };
-        // Bind the invite to the invited email: a leaked token can only be
-        // redeemed by the account that owns the invited address.
-        if (String(user.email).toLowerCase() !== String(invite.email).toLowerCase()) {
-          throw { status: 403, error: 'Invite email mismatch' };
+      if (!hasProvenEmail(user)) {
+        const emailed = token && await Invitation.findOne({ token, email }).session(session)
+        if (!emailed) {
+          unproven = { invite, projectName: project.name }
+          return null
         }
-
-        const existingIndex = project.team.findIndex(t => String(t.email).toLowerCase() === String(user.email).toLowerCase());
-        if (existingIndex === -1) {
-          const memberObj = { _id: user._id, firstName: user.firstName, lastName: user.lastName, email: user.email, company: user.contact?.company || '', role: 'user', status: 'active' };
-          if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-            const snap = invite.roleTemplateSnapshot || null;
-            if (snap && Array.isArray(snap.permissions)) memberObj.permissions = snap.permissions.slice();
-            if (snap && snap.name) memberObj.role = snap.name;
-          }
-          ensureTeamCapacity(project);
-          project.team.push(memberObj);
-          await project.save({ session });
-        } else {
-          try {
-            const existing = project.team[existingIndex];
-            existing._id = user._id;
-            existing.firstName = user.firstName;
-            existing.lastName = user.lastName;
-            existing.company = user.contact?.company || existing.company || '';
-            existing.status = 'active';
-            if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-              const snap = invite.roleTemplateSnapshot || null;
-              if (snap && Array.isArray(snap.permissions)) existing.permissions = snap.permissions.slice();
-              if (snap && snap.name) existing.role = snap.name;
-            } else if (!existing.role) {
-              existing.role = existing.role || 'user';
-            }
-            await project.save({ session });
-          } catch (upgradeErr) {
-            console.error('failed to upgrade invited team entry during accept (transaction)', upgradeErr);
-          }
-        }
-
-        const hasProject = (user.projects || []).some((p) => String((p && (p._id || p.id || p))) === String(project._id))
-        if (!hasProject) {
-          user.projects.push({ _id: project._id, role: 'user', default: false })
-          await user.save({ session })
-        }
-
-        invite.accepted = true;
-        await invite.save({ session });
-        txResult = { status: 200, body: { message: 'Invite accepted', projectId: project._id } }
-      })
-      session.endSession();
-      if (txResult) return res.status(txResult.status).send(txResult.body)
-      return res.status(200).send({ message: 'Invite accepted', projectId: null })
-    }
-
-    // Non-replica fallback: do not use transactions
-    const invite = await Invitation.findOne({ token });
-    if (!invite) return res.status(404).send({ error: 'Invite not found' });
-    if (invite.accepted) return res.status(400).send({ error: 'Invite already accepted' });
-
-    const project = await Project.findById(invite.projectId);
-    if (!project) return res.status(404).send({ error: 'Project not found' });
-    if (!isSubscriptionActive(project)) return res.status(402).send({ error: 'Project subscription inactive or payment required' })
-
-    const user = await User.findById(req.user && (req.user._id || req.user.id));
-    if (!user) return res.status(404).send({ error: 'User not found' });
-    // Bind the invite to the invited email: a leaked token can only be
-    // redeemed by the account that owns the invited address.
-    if (String(user.email).toLowerCase() !== String(invite.email).toLowerCase()) {
-      return res.status(403).send({ error: 'Invite email mismatch' });
-    }
-
-    const existingIndex = project.team.findIndex(t => String(t.email).toLowerCase() === String(user.email).toLowerCase());
-    if (existingIndex === -1) {
-      const memberObj = { _id: user._id, firstName: user.firstName, lastName: user.lastName, email: user.email, company: user.contact?.company || '', role: 'user', status: 'active' };
-      if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-        const snap = invite.roleTemplateSnapshot || null;
-        if (snap && Array.isArray(snap.permissions)) memberObj.permissions = snap.permissions.slice();
-        if (snap && snap.name) memberObj.role = snap.name;
+        user.verifiedEmail = email
       }
-      ensureTeamCapacity(project);
-      project.team.push(memberObj);
-      await project.save();
-    } else {
+
+      const snapshot = invite.roleTemplateSnapshot || {}
+      let member = project.team.find((t) => String(t.email).toLowerCase() === email)
+      if (!member) {
+        ensureTeamCapacity(project)
+        project.team.push({ email, permissions: Array.isArray(snapshot.permissions) ? snapshot.permissions.slice() : [] })
+        member = project.team[project.team.length - 1]
+      }
+      // The entry's role and permissions win over the invitation's: a manager
+      // may have changed them since.
+      member._id = user._id
+      member.firstName = user.firstName
+      member.lastName = user.lastName
+      member.company = (user.contact && user.contact.company) || member.company || ''
+      member.role = member.role || snapshot.name || 'user'
+      member.status = 'active'
+      await project.save({ session })
+
+      if (!(user.projects || []).some((p) => String(p && (p._id || p)) === String(project._id))) {
+        user.projects.push({ _id: project._id, role: 'user', default: false })
+      }
+      await user.save({ session })
+
+      invite.accepted = true
+      await invite.save({ session })
+      return project._id
+    })
+
+    if (unproven) {
       try {
-        const existing = project.team[existingIndex];
-        existing._id = user._id;
-        existing.firstName = user.firstName;
-        existing.lastName = user.lastName;
-        existing.company = user.contact?.company || existing.company || '';
-        existing.status = 'active';
-        if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-          const snap = invite.roleTemplateSnapshot || null;
-          if (snap && Array.isArray(snap.permissions)) existing.permissions = snap.permissions.slice();
-          if (snap && snap.name) existing.role = snap.name;
-        } else if (!existing.role) {
-          existing.role = existing.role || 'user';
-        }
-        await project.save();
-      } catch (upgradeErr) {
-        console.error('failed to upgrade invited team entry during accept (non-transactional)', upgradeErr);
+        await emailInvite(unproven.invite, unproven.projectName)
+      } catch (mailErr) {
+        console.error('accept-invite email error', mailErr)
+        return res.status(502).send({ error: "We need to confirm your email address, but couldn't send the email. Please try again later." })
       }
+      return res.status(403).send({
+        error: `To confirm this address is yours, we've emailed a link to ${unproven.invite.email}. Open it to join the project.`,
+        code: 'EMAIL_CONFIRMATION_SENT',
+      })
     }
-
-    const hasProject = (user.projects || []).some((p) => String((p && (p._id || p.id || p))) === String(project._id))
-    if (!hasProject) {
-      user.projects.push({ _id: project._id, role: 'user', default: false })
-      await user.save()
-    }
-
-    invite.accepted = true;
-    await invite.save();
-    return res.status(200).send({ message: 'Invite accepted', projectId: project._id })
+    return res.status(200).send({ message: 'Invite accepted', projectId })
   } catch (err) {
-    try { if (session) session.endSession() } catch (e) {}
-    if (err && err.status) return res.status(err.status).send({ error: err.error })
+    if (err && err.status) return res.status(err.status).send({ error: err.error || err.message })
     console.error('accept-invite error', err)
     return res.status(400).send({ error: 'Failed to accept invite' })
   }
-});
+}
 
-// Accept invitation by ID (alternative to token-based flow when user logs in later)
-router.post('/invitations/:id/accept', auth, requireObjectIdParam('id'), async (req, res) => {
-  // Support standalone Mongo by detecting replica set support and falling back
-  // to a non-transactional path if transactions aren't available.
-  let session = null;
-  try {
-    let isReplica = false;
-    try {
-      const admin = mongoose.connection.db.admin();
-      let info = null;
-      try { info = await admin.command({ hello: 1 }) } catch (e) { info = await admin.command({ isMaster: 1 }) }
-      isReplica = !!(info && info.setName);
-    } catch (e) { isReplica = false }
+// Each try can send an email
+const acceptLimiter = rateLimit({ windowMs: 10 * 60_000, max: 10, keyPrefix: 'invite-accept', keyFn: (req) => String(req.user._id) })
 
-    if (isReplica) {
-      session = await mongoose.startSession();
-      let txResult = null
-      await session.withTransaction(async () => {
-        const inviteId = req.params.id;
-        const invite = await Invitation.findById(inviteId).session(session);
-        if (!invite) throw { status: 404, error: 'Invite not found' };
-        if (invite.accepted) throw { status: 400, error: 'Invite already accepted' };
-        const user = await User.findById(req.user && (req.user._id || req.user.id)).session(session);
-        if (!user) throw { status: 404, error: 'User not found' };
-        if (String(user.email).toLowerCase() !== String(invite.email).toLowerCase()) {
-          throw { status: 403, error: 'Invite email mismatch' };
-        }
-        const project = await Project.findById(invite.projectId).session(session);
-        if (!project) throw { status: 404, error: 'Project not found' };
-        if (!isSubscriptionActive(project)) throw { status: 402, error: 'Project subscription inactive or payment required' }
+// Accept with the token from the invitation email
+router.post('/accept-invite', auth, acceptLimiter, async (req, res) => {
+  const token = normalizeInviteToken(req.body && req.body.token)
+  // Treat malformed/unknown tokens as "not found" to avoid leaking validation details.
+  if (!token) return res.status(404).send({ error: 'Invite not found' })
+  return acceptInvitation(req, res, { token }, token)
+})
 
-        const idx = project.team.findIndex(t => String(t.email).toLowerCase() === String(user.email).toLowerCase());
-        if (idx === -1) {
-          const memberObj = { _id: user._id, firstName: user.firstName, lastName: user.lastName, email: user.email, company: user.contact?.company || '', role: 'user', status: 'active' };
-          if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-            const snap = invite.roleTemplateSnapshot || null;
-            if (snap && Array.isArray(snap.permissions)) memberObj.permissions = snap.permissions.slice();
-            if (snap && snap.name) memberObj.role = snap.name;
-          }
-          ensureTeamCapacity(project);
-          project.team.push(memberObj);
-          await project.save({ session });
-        } else {
-          try {
-            const existing = project.team[idx];
-            existing._id = user._id;
-            existing.firstName = user.firstName;
-            existing.lastName = user.lastName;
-            existing.company = user.contact?.company || existing.company || '';
-            existing.status = 'active';
-            if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-              const snap = invite.roleTemplateSnapshot || null;
-              if (snap && Array.isArray(snap.permissions)) existing.permissions = snap.permissions.slice();
-              if (snap && snap.name) existing.role = snap.name;
-            } else if (!existing.role) {
-              existing.role = existing.role || 'user';
-            }
-            await project.save({ session });
-          } catch (upgradeErr) {
-            console.error('failed to upgrade invited team entry during accept by id (transaction)', upgradeErr);
-          }
-        }
-        const hasProject = (user.projects || []).some(p => String((p && (p._id || p.id || p))) === String(project._id));
-        if (!hasProject) {
-          user.projects.push({ _id: project._id, role: 'user', default: false });
-          await user.save({ session });
-        }
-        invite.accepted = true;
-        await invite.save({ session });
-        txResult = { status: 200, body: { message: 'Invite accepted', projectId: project._id } }
-      })
-      session.endSession();
-      if (txResult) return res.status(txResult.status).send(txResult.body)
-      return res.status(200).send({ message: 'Invite accepted', projectId: null })
-    }
-
-    // Non-replica fallback
-    const inviteId = req.params.id;
-    const invite = await Invitation.findById(inviteId);
-    if (!invite) return res.status(404).send({ error: 'Invite not found' });
-    if (invite.accepted) return res.status(400).send({ error: 'Invite already accepted' });
-    const user = await User.findById(req.user && (req.user._id || req.user.id));
-    if (!user) return res.status(404).send({ error: 'User not found' });
-    if (String(user.email).toLowerCase() !== String(invite.email).toLowerCase()) return res.status(403).send({ error: 'Invite email mismatch' });
-    const project = await Project.findById(invite.projectId);
-    if (!project) return res.status(404).send({ error: 'Project not found' });
-    if (!isSubscriptionActive(project)) return res.status(402).send({ error: 'Project subscription inactive or payment required' })
-
-    const idx = project.team.findIndex(t => String(t.email).toLowerCase() === String(user.email).toLowerCase());
-    if (idx === -1) {
-      const memberObj = { _id: user._id, firstName: user.firstName, lastName: user.lastName, email: user.email, company: user.contact?.company || '', role: 'user', status: 'active' };
-      if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-        const snap = invite.roleTemplateSnapshot || null;
-        if (snap && Array.isArray(snap.permissions)) memberObj.permissions = snap.permissions.slice();
-        if (snap && snap.name) memberObj.role = snap.name;
-      }
-      ensureTeamCapacity(project);
-      project.team.push(memberObj);
-      await project.save();
-    } else {
-      try {
-        const existing = project.team[idx];
-        existing._id = user._id;
-        existing.firstName = user.firstName;
-        existing.lastName = user.lastName;
-        existing.company = user.contact?.company || existing.company || '';
-        existing.status = 'active';
-        if (invite && (invite.roleTemplateSnapshot || invite.roleTemplateId)) {
-          const snap = invite.roleTemplateSnapshot || null;
-          if (snap && Array.isArray(snap.permissions)) existing.permissions = snap.permissions.slice();
-          if (snap && snap.name) existing.role = snap.name;
-        } else if (!existing.role) {
-          existing.role = existing.role || 'user';
-        }
-        await project.save();
-      } catch (upgradeErr) {
-        console.error('failed to upgrade invited team entry during accept by id (non-transactional)', upgradeErr);
-      }
-    }
-    const hasProject = (user.projects || []).some(p => String((p && (p._id || p.id || p))) === String(project._id));
-    if (!hasProject) {
-      user.projects.push({ _id: project._id, role: 'user', default: false });
-      await user.save();
-    }
-    invite.accepted = true;
-    await invite.save();
-    return res.status(200).send({ message: 'Invite accepted', projectId: project._id })
-  } catch (err) {
-    try { if (session) session.endSession() } catch (e) {}
-    if (err && err.status) return res.status(err.status).send({ error: err.error })
-    console.error('accept invite by id error', err)
-    return res.status(400).send({ error: 'Failed to accept invite' })
-  }
-});
+// Accept one from the list in the app. `token` is sent along when the person
+// came through an invitation email.
+router.post('/invitations/:id/accept', auth, acceptLimiter, requireObjectIdParam('id'), async (req, res) => (
+  acceptInvitation(req, res, { _id: req.params.id }, normalizeInviteToken(req.body && req.body.token))
+))
 
 // List invites for a project
 router.get('/:id/invites', auth, requireObjectIdParam('id'), requirePermission('projects.users.manage', { projectParam: 'id' }), async (req, res) => {
   try {
-    const invites = await Invitation.find({ projectId: req.params.id }).lean();
+    const invites = await Invitation.find({ projectId: req.params.id }).select('-token').lean();
     return res.status(200).send(invites);
   } catch (err) {
     console.error('list-invites error', err);
@@ -1412,9 +968,9 @@ router.post('/:id/resend-invite', auth, requireObjectIdParam('id'), requirePermi
     const project = await Project.findById(req.params.id);
     if (!project) return res.status(404).send({ error: 'Project not found' });
 
-    const acceptUrl = `${process.env.APP_URL || 'http://localhost:5173'}/register?invite=${invite.token}`;
+    if (invite.accepted) return res.status(400).send({ error: 'Invite already accepted' });
     try {
-      await sendInviteEmail({ to: invite.email, inviterName: 'A colleague', projectName: project.name, acceptUrl });
+      await emailInvite(invite, project.name);
     } catch (mailErr) {
       console.error('resendInvite email error', mailErr);
       return res.status(500).send({ error: 'Failed to send invite email' });
@@ -1700,23 +1256,12 @@ router.delete('/:id', auth, requireObjectIdParam('id'), requirePermission('proje
       return res.status(404).send({ error: 'Project not found' });
     }
 
-    const userId = req.user && (req.user._id || req.user.id);
-    const userEmail = req.user && req.user.email ? String(req.user.email).toLowerCase() : null;
     const userRoles = Array.isArray(req.user && req.user.roles) ? req.user.roles : [];
 
     // If not a globaladmin, ensure the user is a project admin
     if (!userRoles.includes('globaladmin')) {
       const team = Array.isArray(project.team) ? project.team : [];
-      const member = team.find((t) => {
-        try {
-          if (!t) return false;
-          if (t._id && String(t._id) === String(userId)) return true;
-          if (t.email && userEmail && String(t.email).toLowerCase() === userEmail) return true;
-          return false;
-        } catch (e) {
-          return false;
-        }
-      });
+      const member = team.find((t) => userMatchesTeamMember(t, req.user));
 
       if (!member || !(member.role === 'admin' || member.role === 'globaladmin')) {
         return res.status(403).send({ error: 'Not authorized to delete this project' });
@@ -1793,22 +1338,12 @@ router.post('/:id/archive', auth, requireObjectIdParam('id'), requirePermission(
     if (!project) return res.status(404).send({ error: 'Project not found' });
 
     const userId = req.user && (req.user._id || req.user.id);
-    const userEmail = req.user && req.user.email ? String(req.user.email).toLowerCase() : null;
     const userRoles = Array.isArray(req.user && req.user.roles) ? req.user.roles : [];
 
     // If not a globaladmin, ensure the user is a project admin
     if (!userRoles.includes('globaladmin')) {
       const team = Array.isArray(project.team) ? project.team : [];
-      const member = team.find((t) => {
-        try {
-          if (!t) return false;
-          if (t._id && String(t._id) === String(userId)) return true;
-          if (t.email && userEmail && String(t.email).toLowerCase() === userEmail) return true;
-          return false;
-        } catch (e) {
-          return false;
-        }
-      });
+      const member = team.find((t) => userMatchesTeamMember(t, req.user));
 
       if (!member || !(member.role === 'admin' || member.role === 'globaladmin')) {
         return res.status(403).send({ error: 'Not authorized to archive this project' });
@@ -1952,23 +1487,6 @@ router.patch('/:id/status', auth, requireObjectIdParam('id'), requirePermission(
 
 // Project logs: append and read
 // GET /api/projects/:id/logs?page=1&limit=50&type=section_created
-function isProjectMember(project, user) {
-  if (!project || !user) return false
-  const userId = String(user._id || user.id || '')
-  const userEmail = user.email ? String(user.email).toLowerCase() : ''
-  const role = String(user.role || '').toLowerCase()
-  if (role === 'globaladmin' || role === 'superadmin') return true
-  const team = Array.isArray(project.team) ? project.team : []
-  return !!team.find((t) => {
-    try {
-      if (!t) return false
-      if (t._id && String(t._id) === userId) return true
-      if (t.email && userEmail && String(t.email).toLowerCase() === userEmail) return true
-      return false
-    } catch (e) { return false }
-  })
-}
-
 router.get('/:id/logs', auth, requireObjectIdParam('id'), requireProjectMember, async (req, res) => {
   try {
     const id = req.params.id
@@ -2035,7 +1553,7 @@ router.post('/:id/leave', auth, requireObjectIdParam('id'), async (req, res) => 
     if (!project) return res.status(404).send({ error: 'Project not found' });
 
     // Find the team member entry for this user
-  const member = project.team.find((t) => String(t._id) === String(userId) || String(t.email).toLowerCase() === String(req.user.email).toLowerCase());
+    const member = project.team.find((t) => userMatchesTeamMember(t, req.user));
     if (!member) return res.status(400).send({ error: 'You are not a member of this project' });
 
     // If member is an admin, ensure they're not the last admin
@@ -2045,7 +1563,7 @@ router.post('/:id/leave', auth, requireObjectIdParam('id'), async (req, res) => 
     }
 
     // Remove member from project.team
-    project.team = project.team.filter((t) => !(String(t._id) === String(userId) || String(t.email).toLowerCase() === String(req.user.email).toLowerCase()));
+    project.team = project.team.filter((t) => !userMatchesTeamMember(t, req.user));
     await project.save();
 
     // Remove project reference from user.projects
@@ -2081,8 +1599,7 @@ router.get('/:id/roles', auth, requireObjectIdParam('id'), async (req, res) => {
     if (userGlobalRole === 'globaladmin') return res.status(200).send({ roleTemplates: project.roleTemplates || [] });
 
     // ensure user is a project member
-    const userId = String(req.user && (req.user._id || req.user.id));
-    const member = Array.isArray(project.team) ? project.team.find((t) => String(t._id || t.id) === userId || String((t.email || '')).toLowerCase() === String((req.user.email || '')).toLowerCase()) : null;
+    const member = isProjectMember(project, req.user);
     if (!member) return res.status(403).send({ error: 'Forbidden' });
 
     return res.status(200).send({ roleTemplates: project.roleTemplates || [] });

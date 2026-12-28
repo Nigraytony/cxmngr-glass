@@ -566,6 +566,13 @@
             Project membership actions are disabled in support mode.
           </div>
 
+          <div
+            v-if="!isSupportMode && invitationElsewhere"
+            class="rounded-xl p-4 bg-amber-500/10 border border-amber-400/30 text-sm text-white/90"
+          >
+            There is no open invitation for {{ auth.user?.email }}. If you already accepted it, you're all set. If it was sent to another address, sign in or register with that one.
+          </div>
+
           <!-- Pending Invitations Section -->
           <div
             v-if="!isSupportMode && invitationsStore.invites.length"
@@ -625,7 +632,7 @@
                     Pending
                   </span>
                 </div>
-                <div class="mt-4 flex items-center justify-between text-sm text-white/80">
+                <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-white/80">
                   <div class="text-xs text-white/70">
                     You haven't accepted this project yet.
                   </div>
@@ -896,7 +903,7 @@
 
 <script setup>
 import { reactive, ref, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '../../stores/project'
 import { useAuthStore } from '../../stores/auth'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
@@ -905,6 +912,7 @@ import { useUiStore } from '../../stores/ui'
 import { useInvitationsStore } from '../../stores/invitations'
 import { confirm as inlineConfirm } from '../../utils/confirm'
 import http from '../../utils/http'
+import { inviteToken } from '../../utils/inviteLink'
 
 const props = defineProps({
   userId: { type: String, default: null },
@@ -986,7 +994,15 @@ const crumbItems = computed(() => (Array.isArray(props.crumbs) && props.crumbs.l
 const pageTitle = computed(() => String(props.title || 'Profile'))
 
 const tabs = ['Info', 'Change Password', 'Avatar', 'Projects', 'Settings']
+const route = useRoute()
 const currentTab = ref('Info')
+// Links can open a tab: /app/profile?tab=projects
+watch(() => route.query.tab, (tab) => {
+  const match = tabs.find((t) => t.toLowerCase() === String(tab || '').toLowerCase())
+  if (match) currentTab.value = match
+}, { immediate: true })
+// They followed an invitation link, but nothing is waiting for this account.
+const invitationElsewhere = computed(() => Boolean(inviteToken()) && invitationsStore.loaded && !invitationsStore.invites.length)
 
 const activeIndex = computed(() => {
   const i = tabs.indexOf(currentTab.value)
@@ -1046,6 +1062,8 @@ async function acceptInvite(id) {
   } catch (e) { /* ignore optimistic local update errors */ }
   try { await projectStore.fetchProjects() } catch (e) { /* ignore */ }
       ui.showSuccess('Invitation accepted')
+    } else if (invitationsStore.notice) {
+      ui.showInfo(invitationsStore.notice, { duration: 10000 })
     } else {
       ui.showError(invitationsStore.error || 'Failed to accept invitation')
     }

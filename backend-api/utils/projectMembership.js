@@ -1,6 +1,4 @@
-// Project-team membership helpers (extracted from routes/finalReports.js so
-// other project-scoped routers can share them; finalReports keeps its local
-// copies until its next touch).
+// Who belongs to a project. Every route uses these; don't compare team entries by hand.
 
 function asString(v) {
   return typeof v === 'string' ? v : v == null ? '' : String(v);
@@ -11,20 +9,42 @@ function isGlobalAdmin(user) {
   return role === 'globaladmin' || role === 'superadmin';
 }
 
+// Set on a team entry by an invitation, until the person accepts it.
+const INVITED = 'invited';
+
+/**
+ * Is this team entry the given person, with access? An invitation that hasn't
+ * been accepted gives none. An entry that names an account belongs to that
+ * account; one with only an email goes to whoever owns the address.
+ */
 function userMatchesTeamMember(member, user) {
-  const userId = asString(user && (user._id || user.id)).trim();
-  const userEmail = asString(user && user.email).trim().toLowerCase();
-  const memberId = asString(member && (member._id || member.id)).trim();
-  const memberEmail = asString(member && member.email).trim().toLowerCase();
-  return (
-    (userId && memberId && userId === memberId) ||
-    (userEmail && memberEmail && userEmail === memberEmail)
-  );
+  if (!member || !user || member.status === INVITED) return false;
+  const userId = asString(user._id || user.id).trim();
+  const memberId = asString(member._id || member.id).trim();
+  if (memberId) return memberId === userId;
+  const userEmail = asString(user.email).trim().toLowerCase();
+  const memberEmail = asString(member.email).trim().toLowerCase();
+  return Boolean(userEmail && userEmail === memberEmail && !emailUnproven(user));
+}
+
+// `verifiedEmail` is the address the person has shown they receive mail at. It
+// is missing on accounts from before it was recorded; those keep the access
+// they had.
+function emailUnproven(user) {
+  return user.verifiedEmail != null && !hasProvenEmail(user);
+}
+
+function hasProvenEmail(user) {
+  const email = asString(user && user.email).trim().toLowerCase();
+  return Boolean(email && asString(user.verifiedEmail) === email);
 }
 
 function isProjectMember(project, user) {
   if (!project || !user) return false;
   if (isGlobalAdmin(user)) return true;
+  const userId = asString(user._id || user.id).trim();
+  const users = Array.isArray(project.users) ? project.users : [];
+  if (userId && users.some((u) => asString(u) === userId)) return true;
   const team = Array.isArray(project.team) ? project.team : [];
   return team.some((m) => userMatchesTeamMember(m, user));
 }
@@ -40,4 +60,4 @@ function isProjectAdmin(project, user) {
   });
 }
 
-module.exports = { isGlobalAdmin, userMatchesTeamMember, isProjectMember, isProjectAdmin };
+module.exports = { INVITED, hasProvenEmail, isGlobalAdmin, userMatchesTeamMember, isProjectMember, isProjectAdmin };

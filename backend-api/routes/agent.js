@@ -30,6 +30,7 @@ const AssistantChatMessage = require('../models/assistantChatMessage')
 const AgentRun = require('../models/agentRun')
 const { stepsFromStorage } = require('../utils/agentSteps')
 const { RunError, startRun, stopRun, runForClient } = require('../utils/agentRuns')
+const { isProjectMember } = require('../utils/projectMembership')
 
 const MAX_PDF_FILES = 3
 const MAX_PDF_BYTES = 10 * 1024 * 1024 // 10 MB per file
@@ -110,26 +111,6 @@ async function fileToBlocks(f) {
 
 function asString(v) {
   return typeof v === 'string' ? v : (v == null ? '' : String(v))
-}
-
-function isProjectMember(project, user) {
-  try {
-    if (!project || !user) return false
-    const role = asString(user.role).toLowerCase()
-    if (role === 'globaladmin' || role === 'superadmin') return true
-    const userId = asString(user._id || user.id)
-    const email = asString(user.email).toLowerCase()
-    const team = Array.isArray(project.team) ? project.team : []
-    const users = Array.isArray(project.users) ? project.users : []
-    if (userId && users.some((u) => asString(u) === userId)) return true
-    return team.some((m) => {
-      const mid = asString(m && (m._id || m.id))
-      const memail = asString(m && m.email).toLowerCase()
-      return (userId && mid && mid === userId) || (email && memail && memail === email)
-    })
-  } catch (_) {
-    return false
-  }
 }
 
 // The caller must belong to the project in body/query.projectId.
