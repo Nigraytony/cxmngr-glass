@@ -997,7 +997,7 @@
               @update:count="azurePhotosCount = $event"
             />
             <IssuePhotoCaptionsPanel
-              v-if="!isNew"
+              v-if="!isNew && canInProject(projectStore.currentProject, auth.user, 'issues.update')"
               :project-id="String(form.projectId || '')"
               :issue-id="String(id || '')"
               :photo-meta="form.photoMeta"

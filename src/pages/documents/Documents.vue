@@ -24,7 +24,10 @@
     >
       <div class="flex flex-wrap items-center justify-between gap-3 gap-y-2 min-w-0">
         <div class="flex flex-wrap items-center gap-2 gap-y-2 min-w-0">
-          <div class="relative inline-block group shrink-0">
+          <div
+            v-if="canAdd"
+            class="relative inline-block group shrink-0"
+          >
             <button
               type="button"
               aria-label="New folder"
@@ -65,7 +68,7 @@
 
           <div class="min-w-[220px] text-white/60 text-xs truncate">
             <span v-if="selectedFolder">Folder: {{ selectedFolder.labelPath || selectedFolder.name }}</span>
-            <span v-else>Select a folder to upload files</span>
+            <span v-else>{{ canAdd ? 'Select a folder to upload files' : 'Select a folder to view its files' }}</span>
           </div>
         </div>
 
@@ -107,7 +110,7 @@
           </div>
 
           <DocumentUploader
-            v-if="selectedFolder && projectId"
+            v-if="canAdd && selectedFolder && projectId"
             :upload="uploadOne"
             button-label="Upload"
             :multiple="true"
@@ -164,7 +167,7 @@
             </template>
           </DocumentUploader>
           <div
-            v-else
+            v-else-if="canAdd"
             class="relative inline-block group shrink-0"
           >
             <button
@@ -239,7 +242,7 @@
               class="text-white/70 text-sm"
             >
               <span v-if="qTrimmed">No matching folders.</span>
-              <span v-else>No folders yet. Create one to upload files.</span>
+              <span v-else>{{ canAdd ? 'No folders yet. Create one to upload files.' : 'No folders yet.' }}</span>
             </div>
             <ul
               v-else
@@ -252,6 +255,9 @@
                 :depth="0"
                 :selected-id="documents.selectedFolderId"
                 :expanded="expanded"
+                :can-add="canAdd"
+                :can-change="canChange"
+                :can-delete="canDelete"
                 @toggle="toggleExpanded"
                 @select="selectFolder"
                 @create="openCreateFolder"
@@ -285,7 +291,7 @@
               v-if="!selectedFolder && !qTrimmed"
               class="text-white/70 text-sm"
             >
-              Choose a folder on the left to upload and manage files.
+              {{ canAdd ? 'Choose a folder on the left to upload and manage files.' : 'Choose a folder on the left to view its files.' }}
             </div>
             <div
               v-else
@@ -445,6 +451,7 @@
                           ⬇
                         </button>
                         <button
+                          v-if="canChange"
                           type="button"
                           class="w-8 h-8 grid place-items-center rounded-lg bg-white/6 hover:bg-white/10 text-white border border-white/10"
                           title="Rename"
@@ -454,6 +461,7 @@
                           ✎
                         </button>
                         <button
+                          v-if="canChange"
                           type="button"
                           class="w-8 h-8 grid place-items-center rounded-lg bg-white/6 hover:bg-white/10 text-white border border-white/10"
                           title="Move"
@@ -463,6 +471,7 @@
                           ⇄
                         </button>
                         <button
+                          v-if="canDelete"
                           type="button"
                           class="w-8 h-8 grid place-items-center rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-200 border border-red-500/30"
                           title="Delete"
@@ -720,6 +729,7 @@ import { useUiStore } from '../../stores/ui'
 import { useProjectStore } from '../../stores/project'
 import { useDocumentsStore, type DocFile, type DocFolderNode } from '../../stores/documents'
 import { confirm } from '../../utils/confirm'
+import { useDocumentAccess } from '../../utils/documentAccess'
 
 type FolderModalMode = 'create' | 'rename' | 'move'
 type FileModalMode = 'rename' | 'move'
@@ -727,6 +737,7 @@ type FileModalMode = 'rename' | 'move'
 const ui = useUiStore()
 const projectStore = useProjectStore()
 const documents = useDocumentsStore()
+const { canAdd, canChange, canDelete } = useDocumentAccess()
 
 const projectId = computed(() => projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || '')
 const q = ref('')

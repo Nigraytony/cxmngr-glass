@@ -18,6 +18,9 @@ const props = defineProps<{
   depth: number
   selectedId: string | null
   expanded: Record<string, boolean>
+  canAdd: boolean
+  canChange: boolean
+  canDelete: boolean
 }>()
 
 const emit = defineEmits<{
@@ -77,6 +80,7 @@ function del() { emit('delete', props.node) }
 
       <div class="flex items-center gap-1 shrink-0">
         <button
+          v-if="canAdd"
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="New subfolder"
@@ -86,7 +90,7 @@ function del() { emit('delete', props.node) }
         </button>
         <!-- A record finds its own folder by name and place, so those stay put. -->
         <button
-          v-if="!node.isRecord"
+          v-if="canChange && !node.isRecord"
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="Rename"
@@ -95,7 +99,7 @@ function del() { emit('delete', props.node) }
           ✎
         </button>
         <button
-          v-if="!node.isRecord"
+          v-if="canChange && !node.isRecord"
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="Move"
@@ -104,6 +108,7 @@ function del() { emit('delete', props.node) }
           ⇄
         </button>
         <button
+          v-if="canDelete"
           type="button"
           class="w-8 h-8 grid place-items-center rounded hover:bg-red-500/20 text-red-100/80 hover:text-red-100"
           title="Delete"
@@ -125,6 +130,9 @@ function del() { emit('delete', props.node) }
         :depth="depth + 1"
         :selected-id="selectedId"
         :expanded="expanded"
+        :can-add="canAdd"
+        :can-change="canChange"
+        :can-delete="canDelete"
         @toggle="$emit('toggle', $event)"
         @select="$emit('select', $event)"
         @create="$emit('create', $event)"

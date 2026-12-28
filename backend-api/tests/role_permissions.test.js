@@ -322,6 +322,50 @@ describe('Role permissions', function () {
     assert.strictEqual((await call('patch', `/api/activities/${draft._id}`, { comments: [{ text: 'x' }] }, client)).status, 404)
   })
 
+  it('lets everyone on the team view all documents, and add or change none', async () => {
+    const roles = require('../config/standardTeamRoles')
+    const docs = `/api/projects/${projectId}/docs`
+    const folder = (await call('post', `${docs}/folders`, { parentId: null, name: 'Drawings' }, owner)).body.folder
+    const file = await model('docFile').create({ orgId: projectId, projectId, folderId: folder.id, originalName: 'M-101.pdf', contentType: 'application/pdf', sizeBytes: 10, status: 'ready', blobName: 'b', createdBy: owner.id, updatedBy: owner.id })
+    // Links to stored files are signed here; nothing is sent.
+    const settings = {
+      DOCS_BLOB_CONTAINER: 'test',
+      AZURE_STORAGE_CONNECTION_STRING: `DefaultEndpointsProtocol=https;AccountName=test;AccountKey=${Buffer.from('test').toString('base64')};EndpointSuffix=core.windows.net`,
+    }
+    const before = Object.keys(settings).map((k) => [k, process.env[k]])
+    Object.assign(process.env, settings)
+    const status = async (method, path, who, body) => (await call(method, `${docs}${path}`, body, who)).status
+    const views = ['/folders/tree', `/files?folderId=${folder.id}`, '/files?q=m-101', `/files/${file._id}/download-url`, `/files/${file._id}/preview-url`]
+    const changes = [
+      ['post', '/folders', { name: 'x' }], ['patch', `/folders/${folder.id}`, { name: 'x' }], ['delete', `/folders/${folder.id}`],
+      ['post', '/files/request-upload', { folderId: folder.id, filename: 'a.pdf', contentType: 'application/pdf', sizeBytes: 1 }],
+      ['post', `/files/${file._id}/complete`, {}], ['patch', `/files/${file._id}`, { filename: 'x.pdf' }], ['delete', `/files/${file._id}`],
+    ]
+    try {
+      /* eslint-disable no-await-in-loop */
+      for (const role of roles) {
+        // Also people whose entry lists no permissions at all.
+        for (const permissions of [defaultPermissionsForRole(role), []]) {
+          await setMember(manager, role, permissions)
+          for (const path of views) assert.strictEqual(await status('get', path, manager), 200, `${role} ${path}`)
+        }
+        if (role.toLowerCase() === 'cxa') continue
+        for (const [method, path, body] of changes) assert.strictEqual(await status(method, path, manager, body), 403, `${role} ${method} ${path}`)
+      }
+      await Project.updateOne({ _id: projectId, 'team.email': manager.email }, { $set: { 'team.$.status': 'invited' } })
+      for (const path of views) {
+        assert.strictEqual(await status('get', path, manager), 403, `invited ${path}`)
+        assert.strictEqual(await status('get', path, outsider), 403, `outsider ${path}`)
+      }
+      /* eslint-enable no-await-in-loop */
+    } finally {
+      for (const [k, v] of before) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
   it('lets people manage the reports they saved, and editors all of them', async () => {
     const base = `/api/projects/${projectId}/report-definitions`
     const mine = (await call('post', base, { entity: 'issues', name: 'Mine', definition: {} }, client)).body._id

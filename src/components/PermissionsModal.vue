@@ -55,6 +55,14 @@
               class="inline-flex items-center gap-2"
             >
               <input
+                v-if="EVERYONE.has(`${resource}.${op}`)"
+                type="checkbox"
+                checked
+                disabled
+                title="Everyone on the project team can do this"
+              >
+              <input
+                v-else
                 v-model="selectedPermsArray"
                 type="checkbox"
                 :value="`${resource}.${op}`"
@@ -122,6 +130,9 @@ const matrix = {
   spaces: ['create', 'read', 'update', 'delete'],
   projects: ['create', 'read', 'update', 'delete']
 }
+
+// What everyone on the team may do, whatever is set here.
+const EVERYONE = new Set(['documents.read'])
 
 const selectedTemplateId = ref('')
 const selectedPerms = ref(new Set())

@@ -77,6 +77,9 @@ function docsRateLimitKey(req) {
   return `${userId}:${projectId}`
 }
 
+// Everyone on the project team may view all of its documents, so the routes that
+// only read need no more than this. Adding, changing and deleting take a
+// documents permission as well.
 async function requireDocsProjectAccess(req, res, next) {
   try {
     const projectId = asString(req.params.projectId).trim()
@@ -247,7 +250,6 @@ router.get(
   requireNotDisabled('uploads'),
   requireObjectIdParam('projectId'),
   requireActiveProject,
-  requirePermission('documents.read', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   async (req, res) => {
     try {
@@ -275,7 +277,6 @@ router.get(
   requireNotDisabled('uploads'),
   requireObjectIdParam('projectId'),
   requireActiveProject,
-  requirePermission('documents.read', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   async (req, res) => {
     try {
@@ -519,7 +520,6 @@ router.get(
   requireNotDisabled('uploads'),
   requireObjectIdParam('projectId'),
   requireActiveProject,
-  requirePermission('documents.read', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   async (req, res) => {
     try {
@@ -803,7 +803,6 @@ router.get(
   requireObjectIdParam('projectId'),
   requireObjectIdParam('fileId'),
   requireActiveProject,
-  requirePermission('documents.read', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   loadFile,
   async (req, res) => {
@@ -829,7 +828,6 @@ router.get(
   requireObjectIdParam('projectId'),
   requireObjectIdParam('fileId'),
   requireActiveProject,
-  requirePermission('documents.read', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   loadFile,
   async (req, res) => {

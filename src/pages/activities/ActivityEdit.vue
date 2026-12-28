@@ -1034,7 +1034,7 @@
               @update:count="azurePhotosCount = $event"
             />
             <ActivityPhotoMetaPanel
-              v-if="!isNew"
+              v-if="!isNew && canInProject(projectStore.currentProject, auth.user, 'activities.update')"
               :project-id="String(form.projectId || '')"
               :activity-id="String(id || '')"
               :photo-meta="form.photoMeta"
