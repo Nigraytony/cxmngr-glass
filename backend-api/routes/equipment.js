@@ -17,6 +17,7 @@ const { rateLimit } = require('../middleware/rateLimit');
 const { requireNotDisabled } = require('../middleware/killSwitch');
 const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam, requireIntParam } = require('../middleware/validate');
 const { tryDeleteLocalUpload } = require('../utils/uploads')
+const { checklistProgress } = require('../utils/checklistProgress');
 const { cascadeEquipment } = require('../utils/cascadeDelete');
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock');
 const { resolveLinkedIssues } = require('../utils/linkedIssues');
@@ -652,7 +653,7 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
       equipmentByStatusAgg,
       checklistsBySystemAgg,
       issuesByEquipmentSystemAgg,
-      checklistProgressAgg,
+      checklistTotals,
       fptProgressAgg,
     ] = await Promise.all([
       Equipment.aggregate([
@@ -691,49 +692,7 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
         { $group: { _id: '$system', system: { $first: '$system' }, issuesCount: { $sum: '$issuesCount' } } },
         { $sort: { system: 1 } },
       ]),
-      Equipment.aggregate([
-        { $match: projectMatch },
-        { $project: { checklists: 1 } },
-        { $unwind: { path: '$checklists', preserveNullAndEmptyArrays: true } },
-        { $project: { question: '$checklists.questions' } },
-        { $unwind: { path: '$question', preserveNullAndEmptyArrays: true } },
-        {
-          $group: {
-            _id: null,
-            totalQuestions: { $sum: { $cond: [{ $gt: ['$question', null] }, 1, 0] } },
-            answeredQuestions: {
-              $sum: {
-                $cond: [
-                  {
-                    $and: [
-                      { $gt: ['$question', null] },
-                      {
-                        $or: [
-                          { $eq: ['$question.done', true] },
-                          { $eq: ['$question.is_complete', true] },
-                          {
-                            $and: [
-                              { $ne: ['$question.answer', null] },
-                              {
-                                $ne: [
-                                  { $convert: { input: '$question.answer', to: 'string', onError: '', onNull: '' } },
-                                  '',
-                                ],
-                              },
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                  1,
-                  0,
-                ],
-              },
-            },
-          },
-        },
-      ]),
+      checklistProgress(Equipment, projectObjectId),
       Equipment.aggregate([
         { $match: projectMatch },
         { $project: { functionalTests: 1 } },
@@ -802,11 +761,6 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
           .map((x) => ({ system: String(x.system), issuesCount: Number(x.issuesCount || 0) }))
       : []
 
-    const checklistTotals = (Array.isArray(checklistProgressAgg) && checklistProgressAgg[0]) ? checklistProgressAgg[0] : {}
-    const totalQuestions = Number(checklistTotals.totalQuestions || 0)
-    const answeredQuestions = Number(checklistTotals.answeredQuestions || 0)
-    const checklistProgressPct = totalQuestions ? Math.round((answeredQuestions / totalQuestions) * 100) : 0
-
     const fptTotals = (Array.isArray(fptProgressAgg) && fptProgressAgg[0]) ? fptProgressAgg[0] : {}
     const totalTests = Number(fptTotals.totalTests || 0)
     const doneTests = Number(fptTotals.doneTests || 0)
@@ -819,7 +773,7 @@ router.get('/analytics', auth, requireFeature('equipment'), requirePermission('e
       equipmentByStatus,
       checklistsBySystem,
       issuesByEquipmentSystem,
-      checklistProgress: { answeredQuestions, totalQuestions, pct: checklistProgressPct },
+      checklistProgress: checklistTotals,
       fptProgress: { doneTests, totalTests, pct: fptProgressPct, passTests, failTests },
     })
   } catch (error) {

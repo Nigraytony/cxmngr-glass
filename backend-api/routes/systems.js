@@ -12,6 +12,7 @@ const Project = require('../models/project');
 const { requireActiveProject } = require('../middleware/subscription');
 const { requireFeature, enforceLimit } = require('../middleware/planGuard');
 const { requireBodyField, requireObjectIdBody, requireObjectIdParam, isObjectId } = require('../middleware/validate');
+const { checklistProgress } = require('../utils/checklistProgress');
 const { cascadeSystem } = require('../utils/cascadeDelete');
 
 function asStr(v, { maxLen = 2000 } = {}) {
@@ -232,6 +233,23 @@ router.get(
     } catch (err) {
       console.error('[systems] list error', err && (err.stack || err.message || err));
       return res.status(500).json({ error: 'Failed to load systems' });
+    }
+  }
+);
+
+// How far along the checklists of a project's systems are
+router.get(
+  '/project/:projectId/checklist-progress',
+  auth,
+  requireObjectIdParam('projectId'),
+  requireFeature('systems'),
+  requirePermission('systems.read', { projectParam: 'projectId' }),
+  async (req, res) => {
+    try {
+      return res.status(200).json(await checklistProgress(System, new mongoose.Types.ObjectId(String(req.params.projectId))));
+    } catch (err) {
+      console.error('[systems] checklist progress error', err && (err.stack || err.message || err));
+      return res.status(500).json({ error: 'Failed to load checklist progress' });
     }
   }
 );

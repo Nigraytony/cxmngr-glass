@@ -73,4 +73,15 @@ describe('List rows used by reports', function () {
     assert.strictEqual(a.fptProgress.totalTests, 2)
     assert.strictEqual(a.fptProgress.passTests, 1)
   })
+
+  it('counts checklist answers of systems the same way, for this project only', async () => {
+    const System = require('../models/system')
+    const url = `/api/systems/project/${projectId}/checklist-progress`
+    assert.deepStrictEqual(await ok('get', url), { answeredQuestions: 0, totalQuestions: 0, pct: 0 })
+    const questions = [{ answer: 'yes' }, { answer: 'na' }, { answer: null }, { answer: '' }, { question_text: 'x' }, { is_complete: true }]
+    await System.create({ projectId, tag: 'S-1', name: 'S', checklists: [{ title: 'A', questions }, { title: 'Empty', questions: [] }] })
+    await System.create({ projectId, tag: 'S-2', name: 'S' })
+    await System.create({ projectId: new (require('mongoose').Types.ObjectId)(), tag: 'S-3', name: 'S', checklists: [{ questions }] })
+    assert.deepStrictEqual(await ok('get', url), { answeredQuestions: 3, totalQuestions: 6, pct: 50 })
+  })
 })

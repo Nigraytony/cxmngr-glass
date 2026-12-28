@@ -41,6 +41,20 @@
           autoresize
         />
         <div
+          v-if="tile.bar != null"
+          class="mt-3 h-2 rounded-full bg-white/10 overflow-hidden"
+          role="progressbar"
+          :aria-label="tile.label"
+          :aria-valuenow="tile.bar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <div
+            class="h-full rounded-full bg-sky-400/80"
+            :style="{ width: `${tile.bar}%` }"
+          />
+        </div>
+        <div
           v-if="tile.hint"
           class="mt-1 text-[11px] text-white/40"
         >
@@ -166,7 +180,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, computed } from 'vue'
+import { onMounted, computed, ref, watch } from 'vue'
 import VChart from 'vue-echarts'
 import { palette, axisStyle, tooltipStyle } from './echarts-setup'
 import { useIssuesStore } from '../../stores/issues'
@@ -174,6 +188,8 @@ import { useActivitiesStore } from '../../stores/activities'
 import { useEquipmentStore } from '../../stores/equipment'
 import { useSpacesStore } from '../../stores/spaces'
 import { useProjectStore } from '../../stores/project'
+import { fetchChecklistProgress, type ChecklistProgress } from '../../utils/checklistProgress'
+import { useLocal } from '../../data/offlineGate'
 
 type TaskRecord = Record<string, any>
 
@@ -337,17 +353,24 @@ const openIssues7dAgo = computed(() => {
   return s.length >= 8 ? s[s.length - 8] : (s[0] || 0)
 })
 
-const equipmentByStatus = computed<Record<string, number>>(() => {
-  const counts: Record<string, number> = {}
-  for (const e of (equipmentStore.items || [])) {
-    const k = String((e as any).status || 'Not Started')
-    counts[k] = (counts[k] || 0) + 1
+// Checklist progress — answered questions across equipment and systems
+const checklists = ref<ChecklistProgress | null>(null)
+const checklistsHint = ref('Loading…')
+watch(() => String(projectStore.currentProjectId || ''), async (pid) => {
+  checklists.value = null
+  checklistsHint.value = 'Loading…'
+  if (!pid || !featureEnabled('equipment')) return
+  const isCurrent = () => pid === String(projectStore.currentProjectId || '')
+  try {
+    const progress = await fetchChecklistProgress(pid)
+    if (!isCurrent()) return
+    checklists.value = progress.total ? progress : null
+    checklistsHint.value = progress.total ? `${progress.answered} of ${progress.total} questions answered` : 'No checklist questions yet'
+  } catch (e) {
+    // Systems aren't kept offline, so an offline count would differ from the real one.
+    if (isCurrent()) checklistsHint.value = useLocal(pid) ? 'Not available offline' : 'Could not be loaded'
   }
-  return counts
-})
-const operationalCount = computed(() => equipmentByStatus.value['Operational'] || 0)
-const totalEquipment = computed(() => (equipmentStore.items || []).length)
-const operationalPct = computed(() => totalEquipment.value ? Math.round((operationalCount.value / totalEquipment.value) * 100) : 0)
+}, { immediate: true })
 
 // FPT pass rate — across all equipment's functionalTests
 const fptStats = computed(() => {
@@ -390,6 +413,7 @@ interface KpiTile {
   delta?: number | null
   deltaPositive?: boolean
   spark?: any
+  bar?: number // percent filled
   hint?: string
 }
 const kpiTiles = computed<KpiTile[]>(() => {
@@ -410,11 +434,12 @@ const kpiTiles = computed<KpiTile[]>(() => {
   }
   if (featureEnabled('equipment')) {
     tiles.push({
-      key: 'equipment-operational',
-      label: 'Equipment operational',
-      value: operationalPct.value,
-      unit: '%',
-      hint: `${operationalCount.value} of ${totalEquipment.value}`,
+      key: 'checklist-progress',
+      label: 'Checklist progress',
+      value: checklists.value ? checklists.value.pct : '—',
+      unit: checklists.value ? '%' : '',
+      bar: checklists.value?.pct,
+      hint: checklistsHint.value,
     })
     tiles.push({
       key: 'fpt-pass-rate',
