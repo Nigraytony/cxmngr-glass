@@ -1631,6 +1631,7 @@ import lists from '../../lists.js'
 import { useUiStore } from '../../stores/ui'
   import { confirm as inlineConfirm } from '../../utils/confirm'
   import { runCoachmarkOnce } from '../../utils/coachmarks'
+  import { findTeamMember } from '../../utils/checklistAccess'
   import Modal from '../../components/Modal.vue'
 import EquipmentListCharts from '../../components/charts/EquipmentListCharts.vue'
 import type { EquipmentAnalytics } from '../../components/charts/EquipmentListCharts.vue'
@@ -1727,6 +1728,9 @@ function countNum(n: any): number {
   }
 
   const currentProjectRole = computed(() => {
+    // The team entry holds the role; the copy on the account is just "user" for people who were invited.
+    const teamRole = String(findTeamMember(projectStore.currentProject, (auth as any)?.user)?.role || '').trim()
+    if (teamRole) return teamRole
     const pid = String(projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || '').trim()
     const candidates: any[] = []
     if ((auth as any)?.user) candidates.push((auth as any).user)

@@ -147,7 +147,9 @@ http.interceptors.response.use(
         }
       }
 
-      if (status === 402 || payload?.code === 'PLAN_LIMIT_REACHED') {
+      // A project without the OPR add-on isn't a payment problem, and the app asks
+      // about OPR in the background; the OPR screens explain the add-on themselves.
+      if ((status === 402 && payload?.code !== 'OPR_ADDON_REQUIRED') || payload?.code === 'PLAN_LIMIT_REACHED') {
         maybeShowPlanLimitToast(payload)
       }
     } catch (e) {

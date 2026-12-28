@@ -355,6 +355,7 @@
               Checklists
             </div>
             <button
+              v-if="canSaveChecklists"
               class="px-3 py-2 rounded-md bg-white/10 border border-white/20 hover:bg-white/15 text-sm"
               @click="persistChecklists(checklists)"
             >
@@ -363,6 +364,7 @@
           </div>
           <ChecklistPanel
             v-model="checklists"
+            :access="checklistsAccess"
             :project-id="String(form.projectId || projectStore.currentProjectId || '')"
             :equipment-id="String(form.id || (form as any)._id || id)"
             :equipment-tag="String(form.tag || '')"
@@ -1013,6 +1015,7 @@ import { useRoute, useRouter } from 'vue-router'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import Modal from '../../components/Modal.vue'
 import ChecklistPanel from '../../components/ChecklistPanel.vue'
+import { canAnswerChecklist, checklistAccess } from '../../utils/checklistAccess'
 import FunctionalTestsPanel from '../../components/FunctionalTestsPanel.vue'
 import IssuesTable from '../../components/IssuesTable.vue'
 import IssueForm from '../../components/IssueForm.vue'
@@ -1129,6 +1132,8 @@ const checklists = computed<any[]>({
   }
 })
 
+const checklistsAccess = computed(() => checklistAccess(projectStore.currentProject, authStore.user, 'systems.checklists.update'))
+const canSaveChecklists = computed(() => checklistsAccess.value.canEdit || checklists.value.some((s: any) => canAnswerChecklist(checklistsAccess.value, s)))
 const functionalTests = computed<any[]>({
   get() {
     const ft: any = (form.value as any).functionalTests

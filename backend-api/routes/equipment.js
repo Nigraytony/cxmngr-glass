@@ -9,8 +9,8 @@ const DocFile = require('../models/docFile')
 const OprItem = require('../models/oprItem')
 const Space = require('../models/space');
 const { auth } = require('../middleware/auth');
-const { requirePermission } = require('../middleware/rbac');
-const { checklistWriteProblem } = require('../utils/checklistAccess');
+const { requirePermission, hasPermission } = require('../middleware/rbac');
+const { checklistWriteProblem, hasAssignedChecklist, mergeAssignedAnswers } = require('../utils/checklistAccess');
 const { requireActiveProject } = require('../middleware/subscription');
 const { requireFeature, enforceLimit } = require('../middleware/planGuard');
 const { rateLimit } = require('../middleware/rateLimit');
@@ -1410,7 +1410,8 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
 
     // Permission model:
     // - Updating equipment metadata requires `equipment.update`
-    // - Updating embedded checklists requires `equipment.checklists.update`
+    // - Updating embedded checklists requires `equipment.checklists.update`, or being
+    //   responsible for one of them, which allows answering it and nothing else
     // - Updating embedded functional tests/signatures requires `equipment.functionalTests.update`
     const wantsChecklists = Object.prototype.hasOwnProperty.call(incoming, 'checklists')
     const wantsFunctionalTests = Object.prototype.hasOwnProperty.call(incoming, 'functionalTests')
@@ -1422,8 +1423,10 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
       return res.status(400).send({ error: 'No fields to update' })
     }
 
-    if (wantsChecklists) {
-      await runMiddleware(req, res, requirePermission('equipment.checklists.update', { projectParam: 'projectId' }))
+    const project = wantsChecklists ? await Project.findById(equipment.projectId).select('team').lean() : null
+    const canEditChecklists = wantsChecklists && await hasPermission(req.user, project, 'equipment.checklists.update')
+    if (wantsChecklists && !canEditChecklists && !hasAssignedChecklist(req.user, project, equipment.checklists)) {
+      return res.status(403).send({ error: 'Forbidden' })
     }
     if (wantsFpt) {
       await runMiddleware(req, res, requirePermission('equipment.functionalTests.update', { projectParam: 'projectId' }))
@@ -1463,9 +1466,15 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
       }
 
       const existingPlain = toPlainEquipment(equipment)
-      const project = await Project.findById(equipment.projectId).select('team').lean()
-      const problem = checklistWriteProblem(req.user, project, existingPlain && existingPlain.checklists, incoming.checklists)
-      if (problem) return res.status(403).send({ error: problem })
+      const existingChecklists = existingPlain && existingPlain.checklists
+      if (canEditChecklists) {
+        const problem = checklistWriteProblem(req.user, project, existingChecklists, incoming.checklists)
+        if (problem) return res.status(403).send({ error: problem })
+      } else {
+        const merged = mergeAssignedAnswers(req.user, project, existingChecklists, incoming.checklists)
+        if (merged.problem) return res.status(403).send({ error: merged.problem })
+        incoming.checklists = merged.checklists
+      }
     }
 
     // Validate OPR item links within functional tests (optional)
