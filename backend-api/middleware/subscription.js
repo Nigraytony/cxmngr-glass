@@ -1,5 +1,6 @@
 const Project = require('../models/project');
 const { isObjectId } = require('./validate');
+const { ProjectIdError, requestProjectId } = require('./projectId');
 
 /**
  * Middleware to ensure a project's subscription is active.
@@ -11,12 +12,9 @@ async function requireActiveProject(req, res, next) {
   try {
     // Prefer explicit projectId from body or query over generic route params like :id
     // This avoids misinterpreting resource ids (e.g., issue id) as a project id
-    const projectId =
-      req.body?.project ||
-      req.params?.project ||
-      req.body?.projectId ||
-      req.query?.projectId ||
-      req.params?.projectId ||
+    // ...except under /api/projects/:id, where :id is the project.
+    const projectId = (req.baseUrl === '/api/projects' && req.params?.id) ||
+      requestProjectId(req) ||
       req.params?.id ||
       req.body?.id;
     if (!projectId) {
@@ -51,6 +49,7 @@ async function requireActiveProject(req, res, next) {
     // Otherwise block the request with 402 Payment Required - indicates billing issue
     return res.status(402).send({ error: 'Project subscription inactive or payment required' });
   } catch (err) {
+    if (err instanceof ProjectIdError) return res.status(400).send({ error: err.message });
     console.error('[subscription] requireActiveProject error', err && (err.stack || err.message || err))
     return res.status(500).send({ error: 'Subscription check failed' });
   }

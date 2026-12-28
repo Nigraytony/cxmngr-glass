@@ -59,7 +59,7 @@ async function loadActionProjectId(req, res, next) {
     if (!action) return res.status(404).send({ error: 'Action not found' });
     req.query = { ...(req.query || {}), projectId: String(action.projectId) };
     req.body = req.body || {};
-    if (!req.body.projectId) req.body.projectId = action.projectId;
+    req.body.projectId = action.projectId;
     req._action = action;
     return next();
   } catch (e) {

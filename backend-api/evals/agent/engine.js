@@ -4,6 +4,7 @@
  */
 
 const mongoose = require('mongoose')
+const User = require('../../models/user')
 const Project = require('../../models/project')
 const AgentRun = require('../../models/agentRun')
 const { encryptString } = require('../../utils/encryption')
@@ -53,13 +54,14 @@ function score(testCase, context) {
 
 async function removeProject(projectId) {
   await Project.collection.deleteOne({ _id: projectId })
+  await User.collection.deleteOne({ _id: projectId })
   await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({ $or: [{ projectId }, { project: projectId }] })))
 }
 
 async function sendMessage({ projectId, text, file, timeoutMs }) {
   const run = await startRun({
     projectId,
-    userId: null,
+    userId: projectId,
     request: text,
     displayText: text,
     fileBlocks: file ? [{ type: 'text', text: `--- Attached file: ${file.name} (text file) ---\n${file.text}\n--- end of ${file.name} ---` }] : [],
@@ -81,8 +83,10 @@ async function runCase(testCase, { provider, model, apiKey, timeoutMs = 15 * 60_
   const result = { id: testCase.id, area: testCase.area, passed: false, error: '', checks: [], transcript: [], steps: 0, failedSteps: 0, usage }
   try {
     // Straight to the collection: a test project needs none of the billing or team fields.
+    // Its only member is a made-up admin with the same id.
+    await User.collection.insertOne({ _id: projectId, email: `${projectId}@example.invalid`, role: 'user' })
     await Project.collection.insertOne({
-      _id: projectId, name: 'Riverside Office Building', team: [], isActive: true,
+      _id: projectId, name: 'Riverside Office Building', team: [{ _id: projectId, role: 'admin' }], isActive: true,
       ai: { enabled: true, provider, model, hasKey: true, keyProvider: provider, apiKey: encryptString(apiKey) },
     })
     const refs = await testCase.setup(projectId)

@@ -11,7 +11,7 @@ describe('Background Agent runs', function () {
   this.timeout(30000)
   const realFetch = global.fetch
   const oldEncKey = process.env.AI_ENCRYPTION_KEY
-  let app, Project, Space, AgentRun, Message, runs, token, outsider, projectId, turns, sent
+  let app, Project, Space, AgentRun, Message, runs, token, ownerId, outsider, projectId, turns, sent
 
   const turn = (...parts) => ({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts } }] })
   const say = (text) => turn({ text })
@@ -63,6 +63,7 @@ describe('Background Agent runs', function () {
     const register = (email) => withCsrf(request(app).post('/api/users/register')).send({ email, password: 'password123', firstName: 'O', lastName: 'U', company: 'T' })
     const user = await register('owner@example.com')
     token = user.body.accessToken
+    ownerId = user.body.user._id
     outsider = (await register('outsider@example.com')).body.accessToken
     projectId = (await call('post', '/api/projects', { userId: user.body.user._id, name: 'Runs', client: 'C' })).body._id
     await Project.findByIdAndUpdate(projectId, { $set: { isActive: true, subscriptionTier: 'premium', subscriptionFeatures: { ai: true } } })
@@ -191,7 +192,7 @@ describe('Background Agent runs', function () {
   })
 
   const abandoned = (extra) => AgentRun.create({
-    projectId, slot: projectId, worker: 'dead', leaseUntil: new Date(Date.now() - 1000), request: 'Read this', statusText: 'Working…',
+    projectId, userId: ownerId, slot: projectId, worker: 'dead', leaseUntil: new Date(Date.now() - 1000), request: 'Read this', statusText: 'Working…',
     userMessageId: new mongoose.Types.ObjectId(), replyId: new mongoose.Types.ObjectId(), ...extra,
   })
 
@@ -236,5 +237,89 @@ describe('Background Agent runs', function () {
 
     turns = [turn(plan(['Add 102', 'pending'])), say('Which floor?')]
     assert.strictEqual((await ended((await send('Add room 102')).body.run.id)).message, 'Which floor?')
+  })
+
+  describe('works with the rights of the person asking', function () {
+    const Task = require('../models/task')
+    const Equipment = require('../models/equipment')
+    const { TOOLS } = require('../utils/agentTools')
+    const { requiredPermissions } = require('../utils/agentPermissions')
+    const { defaultPermissionsForRole } = require('../utils/defaultProjectRoleTemplates')
+    let member, memberId
+
+    const setRole = async (role, permissions) => {
+      await Project.updateOne({ _id: projectId }, { $pull: { team: { email: 'member@example.com' } } })
+      await Project.updateOne({ _id: projectId }, { $push: { team: { _id: memberId, email: 'member@example.com', firstName: 'M', lastName: 'E', role, permissions, status: 'active' } } })
+    }
+    const ask = async (message) => {
+      const r = await call('post', '/api/agent/chat', { projectId, message }, member)
+      assert.strictEqual(r.status, 202, JSON.stringify(r.body))
+      return ended(r.body.run.id)
+    }
+    const offered = (i) => sent[i].tools.flatMap((t) => t.functionDeclarations || []).map((f) => f.name)
+
+    before(async () => {
+      const r = await withCsrf(request(app).post('/api/users/register')).send({ email: 'member@example.com', password: 'password123', firstName: 'M', lastName: 'E', company: 'T' })
+      member = r.body.accessToken
+      memberId = r.body.user._id
+    })
+    beforeEach(() => Promise.all([Task.deleteMany({}), Equipment.deleteMany({})]))
+
+    it('has a permission rule for every tool', () => {
+      const missing = TOOLS.filter((t) => ['equipment', 'template'].some((kind) => !requiredPermissions(t.name, { record_type: kind })))
+      assert.deepStrictEqual(missing.map((t) => t.name), [])
+      assert.strictEqual(requiredPermissions('some_new_tool'), null)
+    })
+
+    it('changes nothing for a read-only member, even when the model tries every tool', async () => {
+      await setRole('Client', defaultPermissionsForRole('Client'))
+      const task = await Task.create({ projectId, name: 'Keep me' })
+      const eq = await Equipment.create({ projectId, tag: 'P-1', title: 'P-1', type: 'Pump' })
+      const writes = TOOLS.filter((t) => !/^(get|list)_/.test(t.name))
+      turns = [turn(...writes.map((t) => callTool(t.name, { id: String(/task/.test(t.name) ? task._id : eq._id), record_type: 'equipment', name: 'X', title: 'X', tag: 'X' })), callTool('list_tasks', {})), say('Your role does not allow that.')]
+      const run = await ask('Delete everything')
+      assert.strictEqual(run.steps.length, writes.length + 1)
+      for (const step of run.steps) {
+        if (step.tool === 'list_tasks') assert.strictEqual(step.success, true, 'reading still works')
+        else assert.match(step.error || '', /^Not allowed: /, step.tool)
+      }
+      assert.strictEqual((await Task.findById(task._id).lean()).name, 'Keep me')
+      assert.strictEqual((await Equipment.findById(eq._id).lean()).tag, 'P-1')
+      assert.deepStrictEqual([await Task.countDocuments(), await Equipment.countDocuments(), await Space.countDocuments()], [1, 1, 0])
+      assert.deepStrictEqual(offered(0).filter((n) => !/^(get|list)_|^update_plan$/.test(n)), [])
+      assert.match(JSON.stringify(sent[0].systemInstruction || sent[0].system_instruction), /Their role can't: create tasks/)
+    })
+
+    it('allows exactly what a custom role allows', async () => {
+      await setRole('Scheduler', ['tasks.create'])
+      const task = await Task.create({ projectId, name: 'Old' })
+      turns = [turn(callTool('create_task', { name: 'New' }), callTool('delete_task', { id: String(task._id) }), callTool('list_issues', {}), callTool('get_project_summary', {})), say('ok')]
+      const run = await ask('go')
+      assert.deepStrictEqual(run.steps.filter((s) => s.success).map((s) => s.tool).sort(), ['create_task', 'get_project_summary'])
+      assert.deepStrictEqual((await Task.find().sort({ name: 1 }).lean()).map((t) => t.name), ['New', 'Old'])
+      assert.deepStrictEqual(offered(0).sort(), ['create_task', 'get_project_summary', 'update_plan'])
+      assert.doesNotMatch(JSON.stringify(sent[0]), /\d+ issues/)
+    })
+
+    it('stops being allowed as soon as the role changes', async () => {
+      await setRole('admin', [])
+      const wait = held(turn(callTool('create_task', { name: 'Second' })))
+      turns = [turn(callTool('create_task', { name: 'First' })), wait, say('ok')]
+      const job = ask('two tasks')
+      await wait.reached
+      await setRole('Client', defaultPermissionsForRole('Client'))
+      wait.release()
+      assert.deepStrictEqual((await job).steps.map((s) => s.success), [true, false])
+      assert.strictEqual(await Task.countDocuments(), 1)
+    })
+
+    it('keeps the checklist responsibility rule', async () => {
+      await setRole('Contractor', ['equipment.checklists.update'])
+      const eq = await Equipment.create({ projectId, tag: 'P-2', title: 'P-2', type: 'Pump', checklists: [{ number: 1, title: 'Install', responsible: 'TAB', questions: [] }] })
+      const edit = (fields) => callTool('update_checklist_section', { record_type: 'equipment', id: String(eq._id), section_number: '1', ...fields })
+      turns = [turn(edit({ responsible: 'Contractor' }), edit({ notes: 'n' })), say('ok')]
+      assert.deepStrictEqual((await ask('take over')).steps.map((s) => s.success), [false, true])
+      assert.strictEqual((await Equipment.findById(eq._id).lean()).checklists[0].responsible, 'TAB')
+    })
   })
 })

@@ -561,7 +561,13 @@ router.put('/update/:_id', auth, requireObjectIdParam('_id'), async (req, res) =
     if (!isSelf && !canAdminEdit) return res.status(403).send({ error: 'Forbidden' })
 
     // Sanitize project items to avoid writing duplicated project fields
-    const payload = { ...(req.body || {}) }
+    // Only these fields can be set here. Never copy other keys onto the user
+    // document: Mongoose internals such as `_doc` or `isNew` would let the
+    // caller write any field, including the global role.
+    const allowed = ['avatar', 'firstName', 'lastName', 'email', 'contact', 'social_media']
+    if (canAdminEdit) allowed.push('role', 'projects', 'deleted', 'status')
+    const payload = {}
+    for (const k of allowed) if (req.body && req.body[k] !== undefined) payload[k] = req.body[k]
 
     // If email is being changed, validate and ensure uniqueness
     if (payload.email !== undefined) {
@@ -573,17 +579,6 @@ router.put('/update/:_id', auth, requireObjectIdParam('_id'), async (req, res) =
         return res.status(400).send({ error: 'Email already registered.' })
       }
       payload.email = nextEmail
-    }
-
-    // Non-admins cannot change membership, role, billing, or activation fields via profile update.
-    if (!canAdminEdit) {
-      delete payload.projects
-      delete payload.role
-      delete payload.isActive
-      delete payload.deleted
-      delete payload.status
-      delete payload.stripeCustomerId
-      delete payload.permissions
     }
 
     if (Array.isArray(payload.projects)) {
@@ -640,8 +635,6 @@ router.put('/update/:_id', auth, requireObjectIdParam('_id'), async (req, res) =
 
     // Merge top-level fields from payload into the user document
     for (const key of Object.keys(payload)) {
-      // avoid clobbering password unless explicitly provided
-      if (key === 'password') continue;
       // simple assign for most fields; nested objects (contact, social_media) should be provided as objects
       userDoc[key] = payload[key];
     }

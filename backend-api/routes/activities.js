@@ -122,7 +122,7 @@ async function loadActivityProjectId(req, res, next) {
     // Prefer query/body, but set both for compatibility with various guards.
     req.query = { ...(req.query || {}), projectId: String(activity.projectId) }
     req.body = req.body || {}
-    if (!req.body.projectId) req.body.projectId = activity.projectId
+    req.body.projectId = activity.projectId
     return next()
   } catch (e) {
     return sendServerError(res, e, 'Failed to resolve activity project')

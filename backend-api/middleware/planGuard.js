@@ -1,6 +1,7 @@
 const Project = require('../models/project')
 const plans = require('../config/plans')
 const { isObjectId } = require('./validate')
+const { requestProjectId } = require('./projectId')
 
 function getPlansArray() {
   if (Array.isArray(plans)) return plans
@@ -59,15 +60,12 @@ function requireFeature(featureKey) {
     // Skip plan gating entirely in test mode — tests don't set up Stripe subscriptions
     // and should not be blocked by plan tier checks.
     if (String(process.env.NODE_ENV || '').toLowerCase() === 'test') return next();
-    const projectId =
-      // Common project id carriers across routes
-      req.body?.project ||
-      req.params?.project ||
-      req.body?.projectId ||
-      req.query?.projectId ||
-      req.params?.projectId ||
-      req.params?.id ||
-      req.body?.id;
+    let projectId
+    try {
+      projectId = requestProjectId(req) || req.params?.id || req.body?.id
+    } catch (e) {
+      return res.status(400).json({ error: e.message, code: 'PROJECT_ID_INVALID' })
+    }
     if (!projectId) return res.status(400).json({ error: 'projectId is required', code: 'PROJECT_ID_REQUIRED' })
     if (!isObjectId(projectId)) return res.status(400).json({ error: 'Invalid projectId', code: 'PROJECT_ID_INVALID' })
     const project = await loadProject(projectId)

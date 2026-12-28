@@ -3,6 +3,7 @@ const mongoose = require('mongoose')
 
 const router = express.Router({ mergeParams: true })
 
+const { hasPermission } = require('../middleware/rbac')
 const { auth } = require('../middleware/auth')
 const { requireActiveProject } = require('../middleware/subscription')
 const { requireNotDisabled } = require('../middleware/killSwitch')
@@ -108,6 +109,22 @@ function requireOprEnabled(req, res, next) {
   } catch (_) {
     return res.status(402).json({ error: 'OPR Workshop add-on is required', code: 'OPR_ADDON_REQUIRED' })
   }
+}
+
+// Recording a verification result takes edit access to the record it is for.
+const VERIFY_PERMISSIONS = {
+  equipment: ['equipment.update', 'equipment.checklists.update', 'equipment.functionalTests.update'],
+  system: ['systems.update', 'systems.checklists.update', 'systems.functionalTests.update'],
+  template: ['templates.update'],
+  activity: ['activities.update'],
+  issue: ['issues.update'],
+}
+async function mayVerify(req, contextType) {
+  for (const permission of VERIFY_PERMISSIONS[contextType.toLowerCase()] || ['projects.update']) {
+    // eslint-disable-next-line no-await-in-loop
+    if (await hasPermission(req.user, req.oprProject, permission)) return true
+  }
+  return false
 }
 
 function requireOprAdmin(req, res, next) {
@@ -979,6 +996,8 @@ router.put('/link/evaluations', async (req, res) => {
     } else {
       return res.status(400).json({ error: 'targetId or targetKey is required' })
     }
+
+    if (!await mayVerify(req, contextType)) return res.status(403).json({ error: 'You need edit access to this record to verify it against the OPR' })
 
     const now = new Date()
     const filter = { orgId, projectId, oprItemId, contextType, contextId, targetType, targetId: targetId || null, targetKey: targetKey || '' }
