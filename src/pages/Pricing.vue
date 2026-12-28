@@ -391,7 +391,7 @@
         monthly: monthlyText(baseMonthly.premium),
         annually: annualText(baseMonthly.premium),
       },
-      highlights: ['200 Users', 'Unlimited Issues', 'Unlimited Equipment', 'Unlimited Spaces', 'Unlimited Templates', 'Unlimited Activities', 'Tasks Included', 'BYO AI Key', 'New Features First'],
+      highlights: ['200 Users', 'Unlimited Issues', 'Unlimited Equipment', 'Unlimited Spaces', 'Unlimited Templates', 'Unlimited Activities', 'Tasks Included', 'AI Agent (with your own key)', 'New Features First'],
     },
   ])
 
@@ -405,7 +405,7 @@
         { name: 'Templates', tiers: { Basic: '—', Standard: '—', Premium: 'Unlimited' } },
         { name: 'Activities', tiers: { Basic: '—', Standard: '500', Premium: 'Unlimited' } },
         { name: 'Tasks', tiers: { Basic: '—', Standard: 'Not included', Premium: 'Included' } },
-        { name: 'AI assistant (BYO key)', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
+        { name: 'AI Agent (with your own key)', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
       ],
     },
     {
