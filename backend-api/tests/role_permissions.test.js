@@ -20,9 +20,6 @@ const ANY_MEMBER = new Set([
   'POST /api/ai/chat',
   'POST /api/ai/suggest-tags',
   'POST /api/assistant/chat',
-  'POST /api/assistant/checklist/items',
-  'PATCH /api/assistant/checklist/:id/items/:itemId',
-  'DELETE /api/assistant/checklist/:id/items/:itemId',
   'POST /api/agent/chat', // each of the Agent's steps is checked: agent_runs.test.js
   'POST /api/agent/runs/:runId/stop',
 ])
@@ -171,7 +168,8 @@ describe('Role permissions', function () {
   })
 
   it('lets a read-only member change nothing', async () => {
-    const skip = (r) => r.startsWith('GET ') || ANY_MEMBER.has(r)
+    // These two look for the checklist first; tested below.
+    const skip = (r) => r.startsWith('GET ') || ANY_MEMBER.has(r) || /^(PATCH|DELETE) \/api\/assistant\/checklist\//.test(r)
     const open = await attack(client, { skip, body: { projectId, project: projectId }, query: `projectId=${projectId}`, refused: [401, 403, 404] })
     assert.deepStrictEqual(open, [])
   })
@@ -195,6 +193,83 @@ describe('Role permissions', function () {
     assert.strictEqual(await User.countDocuments({ email: forged.email }), 0)
     const saved = await User.findById(outsider.id).lean()
     assert.deepStrictEqual([saved.firstName, saved.role, saved.tokenVersion, saved.stripeCustomerId], ['New', 'user', 0, null])
+  })
+
+  it('the shared setup checklist is read by all and changed by those who run the project', async () => {
+    const list = await model('assistantChecklist').create({ projectId, projectType: 'x', templateKey: 'custom', items: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }] })
+    const change = async (who) => {
+      const out = []
+      for (const [m, path, body] of [['patch', `/${list._id}/items/a`, { completed: true }], ['post', `/items?projectId=${projectId}`, { title: 'C' }], ['delete', `/${list._id}/items/b`]]) {
+        // eslint-disable-next-line no-await-in-loop
+        out.push((await call(m, `/api/assistant/checklist${path}`, body, who)).status)
+      }
+      return out
+    }
+    await setMember(client, 'Client', defaultPermissionsForRole('Client'))
+    assert.strictEqual((await call('get', `/api/assistant/setup-status?projectId=${projectId}`, undefined, client)).status, 200)
+    assert.deepStrictEqual([await change(outsider), await change(client)], [[403, 403, 403], [403, 403, 403]])
+    await setMember(manager, 'Engineer', ['projects.update'])
+    assert.deepStrictEqual(await change(manager), [200, 201, 200])
+    assert.deepStrictEqual(await change(owner), [200, 201, 200])
+    await model('assistantChecklist').deleteMany({ projectId })
+  })
+
+  it('a role\'s changes reach the people on it and keep their own exceptions', async () => {
+    const role = (await call('post', `/api/projects/${projectId}/roles`, { name: 'Balancer', permissions: ['issues.read', 'tasks.read'] }, owner)).body.roleTemplate
+    await setMember(client, 'balancer', ['issues.read', 'tasks.read', 'spaces.update'])
+    await setMember(manager, 'Engineer', ['tasks.read'])
+    const url = `/api/projects/${projectId}/roles/${role._id}`
+    const saved = await call('put', url, { permissions: ['issues.read', 'issues.update'] }, owner)
+    assert.strictEqual(saved.status, 200)
+    assert.deepStrictEqual(saved.body.members.map((m) => m.email), [client.email])
+    const has = async (who) => [...(await Project.findById(projectId).lean()).team.find((t) => t.email === who.email).permissions].sort()
+    assert.deepStrictEqual(await has(client), ['issues.read', 'issues.update', 'spaces.update'])
+    assert.deepStrictEqual(await has(manager), ['tasks.read'])
+    // Renaming alone, or saving without a change, touches nobody
+    assert.deepStrictEqual((await call('put', url, { name: 'Balancer', description: 'd' }, owner)).body.members, [])
+    assert.deepStrictEqual((await call('put', url, { permissions: ['issues.read', 'issues.update'] }, owner)).body.members, [])
+    // Someone who may edit roles still can't pass on more than they have
+    await setMember(manager, 'Balancer', ['projects.roles.manage'])
+    assert.strictEqual((await call('put', url, { permissions: ['issues.read', 'issues.delete'] }, manager)).status, 403)
+    assert.deepStrictEqual(await has(manager), ['projects.roles.manage'])
+    await setMember(client, 'Client', defaultPermissionsForRole('Client'))
+  })
+
+  it('stored attachments open for the project team only', async () => {
+    const fs = require('fs'); const path = require('path')
+    const ids = await seed()
+    const mine = {}
+    const dirs = []
+    try {
+      for (const kind of ['issues', 'activities', 'equipment', 'spaces', 'templates']) {
+        const dir = path.join(__dirname, '..', 'uploads', kind, String(ids[kind]))
+        fs.mkdirSync(dir, { recursive: true })
+        dirs.push(dir)
+        fs.writeFileSync(path.join(dir, '1-a.pdf'), `file of ${kind}`)
+        mine[kind] = `/uploads/${kind}/${ids[kind]}/1-a.pdf`
+      }
+      const open = async (url, who) => (await (who ? request(app).get(url).set('Authorization', `Bearer ${who.token}`) : request(app).get(url)))
+      for (const [kind, url] of Object.entries(mine)) {
+        /* eslint-disable no-await-in-loop */
+        assert.strictEqual((await open(url)).status, 401, kind)
+        assert.strictEqual((await open(url, outsider)).status, 404, kind)
+        const r = await open(url, client)
+        assert.deepStrictEqual([r.status, String(r.body), r.headers['content-type'], r.headers['cache-control']], [200, `file of ${kind}`, 'application/pdf', 'private, no-store'], kind)
+        /* eslint-enable no-await-in-loop */
+      }
+      for (const url of [`/uploads/issues/${ids.issues}/none.pdf`, `/uploads/issues/${ids.issues}/..%2F..%2F..%2Findex.js`, `/uploads/issues/${ids.issues}`, `/uploads/constructor/${ids.issues}/1-a.pdf`, '/uploads/issues/x/1-a.pdf']) {
+        assert.strictEqual((await open(url, owner)).status, 404, url) // eslint-disable-line no-await-in-loop
+      }
+      // Removing an attachment that points at another record's file leaves that file
+      await model('issue').updateOne({ _id: ids.issues }, { $set: { attachments: [{ url: `http://x/uploads/issues/${ids.issues}/1-a.pdf` }] } })
+      const other = await model('issue').create({ projectId, number: Math.floor(Math.random() * 1e9), title: 'I', type: 'Issue', description: 'd', attachments: [{ url: `http://x${mine.issues}` }] })
+      assert.strictEqual((await call('delete', `/api/issues/${other._id}/attachments/0`, { projectId }, owner)).status, 200)
+      assert.strictEqual((await open(mine.issues, client)).status, 200)
+      assert.strictEqual((await call('delete', `/api/issues/${ids.issues}/attachments/0`, { projectId }, owner)).status, 200)
+      assert.strictEqual((await open(mine.issues, client)).status, 404)
+    } finally {
+      for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }) // the folders made above
+    }
   })
 
   it('team managers can\'t hand out more than they have', async () => {

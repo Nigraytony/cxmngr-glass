@@ -2510,6 +2510,7 @@ import html2canvas from 'html2canvas'
 ;(window as any).html2canvas = (window as any).html2canvas || html2canvas
 import axios from 'axios'
 import http from '../../utils/http'
+import { fetchFile } from '../../utils/storedFile'
 import { useRoute, useRouter } from 'vue-router'
 import { useActivitiesStore } from '../../stores/activities'
 import { useProjectStore } from '../../stores/project'
@@ -3900,7 +3901,7 @@ async function downloadActivityPdf() {
       for (const a of pdfAtts) {
         const url = String((a as any)?.url || '')
         if (!url) continue
-        try { const res = await fetch(url); if (res.ok) attachmentsPdfBytes.push(await res.arrayBuffer()) } catch (e) { /* ignore */ }
+        try { const res = await fetchFile(url); if (res.ok) attachmentsPdfBytes.push(await res.arrayBuffer()) } catch (e) { /* ignore */ }
       }
     }
 

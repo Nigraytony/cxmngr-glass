@@ -3292,6 +3292,19 @@ function cancelRoleEdits(roleId: string, tpl: any) {
   } catch (e) { /* ignore */ }
 }
 
+// The people on a role get its changes too; show their new permissions.
+function applyRoleToMembers(members: any[] = []) {
+  const team = project.value?.team
+  if (members.length && Array.isArray(team)) {
+    const changed = new Map(members.map((m) => [m._id || m.email, m.permissions]))
+    project.value = { ...project.value, team: team.map((t: any) => {
+      const permissions = changed.get(t._id) || changed.get(t.email)
+      return permissions ? { ...t, permissions } : t
+    }) }
+  }
+  ui.showSuccess(`Role updated${members.length ? ` for ${members.length} ${members.length === 1 ? 'person' : 'people'}` : ''}`)
+}
+
 async function saveRoleInline(tpl: any) {
   try {
     const id = tpl._id || tpl.id
@@ -3301,7 +3314,7 @@ async function saveRoleInline(tpl: any) {
     const body = { permissions: perms }
     
     const resp = await http.put(`/api/projects/${pid}/roles/${id}`, body)
-    ui.showSuccess('Role template updated')
+    applyRoleToMembers(resp.data?.members)
     // update local template
     try {
       // Handle different possible response structures
@@ -3389,7 +3402,7 @@ async function saveRoleTemplate() {
     }
     if (editingRoleTemplate.value._id) {
       const resp = await http.put(`/api/projects/${pid}/roles/${editingRoleTemplate.value._id}`, body)
-      ui.showSuccess('Role template updated')
+      applyRoleToMembers(resp.data?.members)
       // Update local project roleTemplates so the UI reflects changes immediately
       try {
         // Handle different possible response structures

@@ -744,7 +744,7 @@ router.delete('/:id/attachments/:index', auth, requireNotDisabled('uploads'), re
     activity.attachments = arr;
     await activity.save();
 
-    tryDeleteLocalUpload({ url: removed && removed.url, prefix: 'activities' })
+    tryDeleteLocalUpload({ url: removed && removed.url, prefix: `activities/${req.params.id}` })
 
     res.status(200).send(activity);
   } catch (error) {

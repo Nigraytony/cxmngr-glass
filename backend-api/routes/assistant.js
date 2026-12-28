@@ -20,6 +20,7 @@ const { computeSetupStatus } = require('../utils/setupStatus')
 const { getAssistantDocsForProjectType } = require('../config/assistantDocs')
 const { getAssistantArticleSeeds, normalizeSlug } = require('../config/assistantArticles')
 const { isProjectMember } = require('../utils/projectMembership')
+const { hasPermission } = require('../middleware/rbac')
 
 function asString(v) {
   return typeof v === 'string' ? v : (v == null ? '' : String(v))
@@ -327,6 +328,10 @@ async function ensureChecklistForProject(projectId, projectType) {
   return doc.toObject()
 }
 
+// The team shares one compliance checklist: everyone may read it, those who run
+// the project may change it.
+const EDIT_CHECKLIST = 'projects.update'
+
 function generateCustomChecklistItemId() {
   const rand = Math.random().toString(36).slice(2, 8)
   const ts = Date.now().toString(36)
@@ -492,6 +497,7 @@ router.post(
     try {
       const projectId = asString(req.query.projectId).trim()
       const project = req.assistantProject
+      if (!await hasPermission(req.user, project, EDIT_CHECKLIST)) return res.status(403).json({ error: 'Forbidden' })
       const projectType = getProjectType(project)
       const title = asString(req.body && req.body.title).trim().slice(0, 200)
       const category = asString(req.body && req.body.category).trim().slice(0, 80)
@@ -565,7 +571,7 @@ router.patch(
       const project = await Project.findById(doc.projectId).select('team users isActive stripeSubscriptionStatus').lean()
       if (!project) return res.status(404).json({ error: 'Project not found' })
       if (!isSubscriptionActive(project)) return res.status(402).json({ error: 'Project subscription inactive or payment required' })
-      if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
+      if (!isProjectMember(project, req.user) || !await hasPermission(req.user, project, EDIT_CHECKLIST)) return res.status(403).json({ error: 'Forbidden' })
 
       const set = {
         'items.$.completed': completed,
@@ -611,7 +617,7 @@ router.delete(
       const project = await Project.findById(doc.projectId).select('team users isActive stripeSubscriptionStatus').lean()
       if (!project) return res.status(404).json({ error: 'Project not found' })
       if (!isSubscriptionActive(project)) return res.status(402).json({ error: 'Project subscription inactive or payment required' })
-      if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
+      if (!isProjectMember(project, req.user) || !await hasPermission(req.user, project, EDIT_CHECKLIST)) return res.status(403).json({ error: 'Forbidden' })
 
       const result = await AssistantChecklist.updateOne(
         { _id: id },

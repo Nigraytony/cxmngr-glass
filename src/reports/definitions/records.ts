@@ -1,6 +1,7 @@
 // Individual reports inside a custom report: the same report each record has
 // on its own page, with the parts the user chose.
 import http from '../../utils/http'
+import { fetchFile } from '../../utils/storedFile'
 import { useActionsStore } from '../../stores/actions'
 import { useActionItemsStore } from '../../stores/actionItems'
 import { fetchEntityRows, type EntityRowsResult } from '../data/fetchRows'
@@ -157,7 +158,7 @@ export async function generateRecordPdf(
     for (const a of (activity.attachments || [])) {
       const file = String(a?.filename || a?.url || '').toLowerCase().split(/[?#]/)[0]
       if (!a?.url || !(String(a?.type || '').toLowerCase().includes('pdf') || file.endsWith('.pdf'))) continue
-      try { const res = await fetch(String(a.url)); if (res.ok) attachmentsPdfBytes.push(await res.arrayBuffer()) } catch (e) { /* as on the activity page */ }
+      try { const res = await fetchFile(String(a.url)); if (res.ok) attachmentsPdfBytes.push(await res.arrayBuffer()) } catch (e) { /* as on the activity page */ }
     }
   }
   return generateActivityReportPdf(model, {
