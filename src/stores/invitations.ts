@@ -2,10 +2,10 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import http from '../utils/http'
 import { useAuthStore } from './auth'
+import { forgetInviteToken, inviteToken } from '../utils/inviteLink'
 
 export interface PendingInvite {
   id: string
-  token?: string
   email: string
   createdAt?: string
   project?: { _id?: string; id?: string; name?: string; logo?: string }
@@ -14,7 +14,10 @@ export interface PendingInvite {
 export const useInvitationsStore = defineStore('invitations', () => {
   const invites = ref<PendingInvite[]>([])
   const loading = ref(false)
+  const loaded = ref(false)
   const error = ref<string | null>(null)
+  // Set when accepting needs the link we just emailed; not a failure.
+  const notice = ref<string | null>(null)
 
   async function fetchPending() {
     loading.value = true
@@ -22,6 +25,7 @@ export const useInvitationsStore = defineStore('invitations', () => {
     try {
       const { data } = await http.get('/api/projects/my-invites')
       invites.value = Array.isArray(data) ? data : []
+      loaded.value = true
     } catch (e: any) {
       const status = e?.response?.status
       if (status !== 404) {
@@ -38,8 +42,11 @@ export const useInvitationsStore = defineStore('invitations', () => {
 
   async function acceptInvite(id: string) {
     if (!id) return false
+    notice.value = null
     try {
-      const { data } = await http.post(`/api/projects/invitations/${id}/accept`, {})
+      const token = inviteToken()
+      const { data } = await http.post(`/api/projects/invitations/${id}/accept`, token ? { token } : {})
+      forgetInviteToken()
       // remove from local list
       invites.value = invites.value.filter(i => i.id !== id)
 
@@ -54,7 +61,9 @@ export const useInvitationsStore = defineStore('invitations', () => {
       // Return the accepted projectId if provided so caller can update project list optimistically
       return (data && (data.projectId || data.projectID)) || true
     } catch (e: any) {
-      error.value = e?.response?.data?.error || e.message || 'Failed to accept invitation'
+      const body = e?.response?.data
+      error.value = body?.error || e.message || 'Failed to accept invitation'
+      if (body?.code === 'EMAIL_CONFIRMATION_SENT') notice.value = body.error
       return false
     }
   }
@@ -63,6 +72,7 @@ export const useInvitationsStore = defineStore('invitations', () => {
     if (!id) return false
     try {
       await http.delete(`/api/projects/invitations/${id}`)
+      forgetInviteToken()
       invites.value = invites.value.filter(i => i.id !== id)
       return true
     } catch (e: any) {
@@ -71,5 +81,5 @@ export const useInvitationsStore = defineStore('invitations', () => {
     }
   }
 
-  return { invites, loading, error, fetchPending, acceptInvite, rejectInvite }
+  return { invites, loading, loaded, error, notice, fetchPending, acceptInvite, rejectInvite }
 })

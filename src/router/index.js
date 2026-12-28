@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/auth'
 import { useProjectStore } from '../stores/project'
 import { useUiStore } from '../stores/ui'
 import http from '../utils/http'
+import { INVITATIONS_ROUTE, rememberInviteToken } from '../utils/inviteLink'
 
 const Login = () => import('../pages/auth/Login.vue')
 const Register = () => import('../pages/auth/Register.vue')
@@ -219,6 +220,10 @@ router.beforeEach(async (to) => {
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     // Unauthenticated users visiting app routes: send to homepage; login retains redirect
     return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (to.name === 'register' && to.query.invite) {
+    rememberInviteToken(to.query.invite)
+    if (auth.isAuthenticated) return INVITATIONS_ROUTE
   }
   if (to.meta.guestOnly && auth.isAuthenticated) {
     return { name: 'dashboard' }

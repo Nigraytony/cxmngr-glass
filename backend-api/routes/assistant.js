@@ -19,33 +19,10 @@ const { getAssistantChecklistTemplateForProjectType } = require('../config/assis
 const { computeSetupStatus } = require('../utils/setupStatus')
 const { getAssistantDocsForProjectType } = require('../config/assistantDocs')
 const { getAssistantArticleSeeds, normalizeSlug } = require('../config/assistantArticles')
+const { isProjectMember } = require('../utils/projectMembership')
 
 function asString(v) {
   return typeof v === 'string' ? v : (v == null ? '' : String(v))
-}
-
-function isGlobalAdmin(user) {
-  const role = asString(user && user.role).trim().toLowerCase()
-  return role === 'globaladmin' || role === 'superadmin'
-}
-
-function isProjectMember(project, user) {
-  try {
-    if (!project || !user) return false
-    if (isGlobalAdmin(user)) return true
-    const userId = asString(user._id || user.id).trim()
-    const email = asString(user.email).trim().toLowerCase()
-    const team = Array.isArray(project.team) ? project.team : []
-    const users = Array.isArray(project.users) ? project.users : []
-    if (userId && users.some((u) => asString(u).trim() === userId)) return true
-    return team.some((m) => {
-      const mid = asString(m && (m._id || m.id)).trim()
-      const memail = asString(m && m.email).trim().toLowerCase()
-      return (userId && mid && mid === userId) || (email && memail && memail === email)
-    })
-  } catch (_) {
-    return false
-  }
 }
 
 function computeProgress(items) {

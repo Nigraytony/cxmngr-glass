@@ -149,6 +149,15 @@ describe('Role permissions', function () {
     assert.deepStrictEqual(open, [])
   })
 
+  it('gives nothing to someone invited, even as admin, until they accept', async () => {
+    const invited = await register('invited@example.com')
+    await setMember(invited, 'admin')
+    await Project.updateOne({ _id: projectId, 'team.email': invited.email }, { $set: { 'team.$.status': 'invited' } })
+    const skip = (r) => ['PATCH /api/assistant/checklist/:id/items/:itemId', 'DELETE /api/assistant/checklist/:id/items/:itemId'].includes(r)
+    const open = await attack(invited, { skip, body: { projectId, project: projectId }, query: `projectId=${projectId}&project=${projectId}`, refused: [401, 403, 404] })
+    assert.deepStrictEqual(open, [])
+  })
+
   it('can\'t be fooled by naming your own project next to someone else\'s', async () => {
     // Billing reads the project from the body alone, so here it is their own.
     const usesBodyOnly = (r) => /^POST \/api\/stripe\/(portal-session|create-checkout-session)$/.test(r)

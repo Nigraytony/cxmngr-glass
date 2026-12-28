@@ -88,6 +88,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useUiStore } from '../../stores/ui'
+import { INVITATIONS_ROUTE, inviteToken } from '../../utils/inviteLink'
 
 const email = ref('')
 const password = ref('')
@@ -133,7 +134,7 @@ const submit = async () => {
         }
         sessionStorage.removeItem('auth.returnTo')
       } catch (e) { /* ignore */ }
-      router.push(dest)
+      router.push(inviteToken() ? INVITATIONS_ROUTE : dest)
     } else {
       // Surface the auth store's error message. Without this the form just
       // stops spinning with no feedback — users assume the click didn't

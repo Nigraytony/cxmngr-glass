@@ -4077,7 +4077,7 @@ function findInviteIdForMember(member: any) {
   try {
     if (!member || !member.email) return null
     const e = String(member.email).toLowerCase()
-    const inv = (invites.value || []).find(i => i && i.email && String(i.email).toLowerCase() === e)
+    const inv = (invites.value || []).find(i => i && !i.accepted && i.email && String(i.email).toLowerCase() === e)
     if (!inv) return null
     return inv._id || inv.id || null
   } catch (e) {
