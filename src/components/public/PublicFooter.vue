@@ -20,7 +20,7 @@
       <!-- Footer links -->
       <div class="flex flex-wrap gap-4 md:gap-6">
         <RouterLink
-          :to="{ path: '/', hash: '#product' }"
+          to="/"
           class="hover:text-slate-700 dark:hover:text-slate-200"
         >
           Product

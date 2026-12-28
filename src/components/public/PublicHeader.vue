@@ -32,6 +32,12 @@
           Workflows
         </RouterLink>
         <RouterLink
+          :to="{ path: '/', hash: '#agent' }"
+          class="hover:text-slate-900 dark:hover:text-white"
+        >
+          AI Agent
+        </RouterLink>
+        <RouterLink
           :to="{ path: '/', hash: '#roles' }"
           class="hover:text-slate-900 dark:hover:text-white"
         >

@@ -127,22 +127,6 @@
                   onerror="this.style.display='none'"
                 >
               </div>
-
-              <!-- Floating analytics chip — keeps the visual interest the old
-                   mockup had, but small enough not to fight a real screenshot. -->
-              <div
-                class="absolute -bottom-6 -right-4 hidden w-44 rounded-2xl border border-white/15 bg-slate-900/90 p-3 text-xs text-slate-100 shadow-[0_18px_45px_rgba(2,6,23,0.7)] backdrop-blur-xl sm:block"
-              >
-                <p class="text-[0.65rem] font-medium uppercase tracking-wider text-slate-400">
-                  Avg. resolve time
-                </p>
-                <p class="mt-1 text-lg font-semibold text-white">
-                  3.8 days
-                </p>
-                <p class="mt-1 text-[0.65rem] text-emerald-400">
-                  –21% vs last project
-                </p>
-              </div>
             </div>
           </div>
         </div>
@@ -208,6 +192,8 @@
                   <img
                     :src="'/screenshots/walkthrough-plan.png'"
                     alt="Cx Plan generator inside an Activity"
+                    width="1427"
+                    height="938"
                     loading="lazy"
                     class="block h-auto w-full"
                   >
@@ -240,6 +226,8 @@
                   <img
                     :src="'/screenshots/walkthrough-build.png'"
                     alt="Equipment details with checklists and functional performance tests"
+                    width="1432"
+                    height="886"
                     loading="lazy"
                     class="block h-auto w-full"
                   >
@@ -272,6 +260,8 @@
                   <img
                     :src="'/screenshots/walkthrough-manage.png'"
                     alt="Issues list with filters and severity badges"
+                    width="1426"
+                    height="940"
                     loading="lazy"
                     class="block h-auto w-full"
                   >
@@ -304,6 +294,8 @@
                   <img
                     :src="'/screenshots/walkthrough-track.png'"
                     alt="Tasks list with project Gantt view"
+                    width="1438"
+                    height="927"
                     loading="lazy"
                     class="block h-auto w-full"
                   >
@@ -336,6 +328,8 @@
                   <img
                     :src="'/screenshots/walkthrough-deliver.png'"
                     alt="Final Report builder with LEED-aware sections"
+                    width="1245"
+                    height="792"
                     loading="lazy"
                     class="block h-auto w-full"
                   >
@@ -344,6 +338,99 @@
             </div>
           </div>
 
+        </div>
+      </section>
+
+      <!-- AI AGENT: what it does, shown with an example conversation. Replace the
+           example with a real screenshot when there is one. -->
+      <section
+        id="agent"
+        class="relative isolate overflow-hidden bg-slate-950 pb-20 pt-8 text-slate-100 md:pb-28 md:pt-12"
+      >
+        <div class="pointer-events-none absolute inset-0 -z-10">
+          <div class="absolute left-0 top-1/4 h-[26rem] w-[26rem] rounded-full bg-violet-500/15 blur-3xl" />
+          <div class="absolute bottom-0 right-1/4 h-[24rem] w-[24rem] rounded-full bg-sky-500/10 blur-3xl" />
+        </div>
+
+        <div class="mx-auto max-w-6xl px-4 md:px-6">
+          <div class="grid items-center gap-10 md:grid-cols-2 md:gap-16">
+            <div class="space-y-5">
+              <p class="text-sm font-semibold uppercase tracking-widest text-violet-300">
+                AI Agent · Premium
+              </p>
+              <h2 class="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                Describe it.
+                <span class="bg-gradient-to-r from-sky-400 to-emerald-400 bg-clip-text text-transparent">The Agent sets it up.</span>
+              </h2>
+              <p class="text-base text-slate-300 sm:text-lg">
+                Skip the data entry. Ask in plain words, and the Agent builds it right in your project, ready for you to review and edit.
+              </p>
+              <ul class="space-y-3 text-sm text-slate-300 sm:text-base">
+                <li
+                  v-for="point in agentPoints"
+                  :key="point.title"
+                  class="flex gap-3"
+                >
+                  <span
+                    class="mt-2 h-1.5 w-1.5 flex-none rounded-full bg-violet-300"
+                    aria-hidden="true"
+                  />
+                  <span><strong class="font-semibold text-white">{{ point.title }}</strong> {{ point.text }}</span>
+                </li>
+              </ul>
+              <p class="text-sm text-slate-400">
+                Included with Premium. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use.
+              </p>
+            </div>
+
+            <figure class="rounded-3xl border border-white/15 bg-white/5 p-4 shadow-[0_28px_70px_rgba(2,6,23,0.6)] backdrop-blur-xl sm:p-6">
+              <div class="space-y-4 text-sm">
+                <p class="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-sky-700 px-4 py-2.5 text-white">
+                  Add 5 pumps from the hydronic pump template, HWP-1 to HWP-5, and give each one a startup functional test.
+                </p>
+                <div class="max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-slate-900/80 px-4 py-3">
+                  <p class="text-xs font-medium text-slate-300">
+                    2 of 3 steps done
+                  </p>
+                  <ul class="mt-2 space-y-1.5 text-slate-200">
+                    <li><span class="mr-2 text-emerald-400">✓</span>Find the hydronic pump template</li>
+                    <li><span class="mr-2 text-emerald-400">✓</span>Create HWP-1 to HWP-5</li>
+                    <li><span class="mr-2 text-sky-300">●</span>Add a startup functional test to each</li>
+                  </ul>
+                </div>
+              </div>
+              <figcaption class="mt-4 text-center text-xs text-slate-400">
+                Example conversation
+              </figcaption>
+            </figure>
+          </div>
+
+          <!-- More that is new -->
+          <div class="mt-16 grid gap-4 md:mt-20 md:grid-cols-2">
+            <div class="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-xl">
+              <h3 class="text-lg font-semibold text-white">
+                Reports your client will actually read
+              </h3>
+              <p class="mt-2 text-sm text-slate-300">
+                Build an interim report from the parts you choose: charts of issues, checklists and test results, tables, documents, and individual equipment reports. Pick a theme and export to PDF.
+              </p>
+            </div>
+            <div class="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-xl">
+              <h3 class="flex flex-wrap items-center gap-2 text-lg font-semibold text-white">
+                No signal? Keep working.
+                <span class="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-xs font-semibold text-amber-200">Beta</span>
+              </h3>
+              <p class="mt-2 text-sm text-slate-300">
+                Check a project out to the desktop app, record your work in the mechanical room, and check it back in when you're online.
+              </p>
+              <RouterLink
+                :to="{ name: 'download' }"
+                class="mt-3 inline-block text-sm font-medium text-sky-300 hover:underline"
+              >
+                Get the desktop app →
+              </RouterLink>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -469,7 +556,7 @@
                 $149<span class="text-sm font-medium text-slate-400">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-300">
-                Everything, plus Tasks, Templates, AI assistant. New features first.
+                Everything, plus Tasks, Templates and the AI Agent, with your own AI key. New features first.
               </p>
             </div>
           </div>
@@ -555,4 +642,11 @@
 <script setup lang="ts">
 import PublicHeader from '../../components/public/PublicHeader.vue'
 import PublicFooter from '../../components/public/PublicFooter.vue'
+
+const agentPoints = [
+  { title: 'Checklists and tests on request.', text: 'Ask for a boiler checklist or a startup test, then change anything you like.' },
+  { title: 'Many at once.', text: 'Create a whole set of equipment from one of your templates.' },
+  { title: 'Issues, activities and tasks too.', text: 'Log a finding or plan a site visit without opening a form.' },
+  { title: 'You stay in charge.', text: 'Follow each step as it works, and stop it at any time.' },
+]
 </script>
