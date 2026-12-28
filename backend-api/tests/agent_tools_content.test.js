@@ -151,7 +151,7 @@ describe('Agent tools — template & equipment content', function () {
     const id = String(eq.record._id)
     const calls = ['A', 'B', 'C', 'D', 'E'].map((t, i) => ({ id: `c${i}`, name: 'add_checklist_section', input: { record_type: 'equipment', id, title: `Section ${t}`, questions: ['q'] } }))
     const ledger = []
-    const results = await runToolCalls(calls, { projectId, ledger })
+    const results = await runToolCalls(calls, { projectId, ledger, loadAccess: async () => ({ can: async () => true, user: { role: 'globaladmin' } }) })
     assert.ok(results.every((r) => r.result.success), JSON.stringify(results.map((r) => r.result)))
     const fresh = await Equipment.findById(id).lean()
     assert.deepStrictEqual(fresh.checklists.map((s) => s.title), ['Section A', 'Section B', 'Section C', 'Section D', 'Section E'])

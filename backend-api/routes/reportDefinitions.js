@@ -1,7 +1,8 @@
 /**
  * Project-scoped saved report definitions ("custom reports", Stage 1: list
  * presets; Stage 2: composer blocks). Project-shared: any team member can
- * list, create, update and delete them (deletes also allowed for admins).
+ * list and create them. Changing or deleting one takes its author, or someone
+ * who may edit that kind of record.
  *
  * Mounted under /api/projects/:projectId/report-definitions (see index.js).
  */
@@ -13,6 +14,7 @@ const { requireObjectIdParam, isObjectId } = require('../middleware/validate');
 const Project = require('../models/project');
 const ReportDefinition = require('../models/reportDefinition');
 const { isProjectMember } = require('../utils/projectMembership');
+const { hasPermission } = require('../middleware/rbac');
 
 const ALLOWED_ENTITIES = new Set([
   'issues', 'equipment', 'activities', 'tasks', 'spaces', 'systems', 'opritems', 'templates', 'composite',
@@ -40,6 +42,14 @@ async function loadProjectAndRequireMember(req, res, next) {
     console.error('[reportDefinitions] project load error', err && (err.message || err));
     return res.status(500).send({ error: 'Failed to load project' });
   }
+}
+
+async function mayChange(req, doc) {
+  const userId = String((req.user && (req.user._id || req.user.id)) || '');
+  if (userId && String(doc.createdBy || '') === userId) return true;
+  // Mixed reports and OPR items have no module permission of their own.
+  const resource = ['composite', 'opritems'].includes(doc.entity) ? 'projects' : doc.entity;
+  return hasPermission(req.user, req.project, `${resource}.update`);
 }
 
 function normalizeEntity(value) {
@@ -118,6 +128,7 @@ router.patch('/:id', auth, requireObjectIdParam('projectId'), loadProjectAndRequ
   try {
     const doc = await ReportDefinition.findOne({ _id: req.params.id, projectId: req.params.projectId });
     if (!doc) return res.status(404).send({ error: 'Report definition not found' });
+    if (!await mayChange(req, doc)) return res.status(403).send({ error: 'Only the person who saved this report, or someone who can edit this module, can change it' });
     const body = req.body || {};
 
     if (body.name !== undefined) {
@@ -147,8 +158,10 @@ router.patch('/:id', auth, requireObjectIdParam('projectId'), loadProjectAndRequ
 // Delete
 router.delete('/:id', auth, requireObjectIdParam('projectId'), loadProjectAndRequireMember, async (req, res) => {
   try {
-    const result = await ReportDefinition.deleteOne({ _id: req.params.id, projectId: req.params.projectId });
-    if (!result.deletedCount) return res.status(404).send({ error: 'Report definition not found' });
+    const doc = await ReportDefinition.findOne({ _id: req.params.id, projectId: req.params.projectId }).select('entity createdBy').lean();
+    if (!doc) return res.status(404).send({ error: 'Report definition not found' });
+    if (!await mayChange(req, doc)) return res.status(403).send({ error: 'Only the person who saved this report, or someone who can edit this module, can delete it' });
+    await ReportDefinition.deleteOne({ _id: doc._id });
     return res.send({ ok: true });
   } catch (err) {
     console.error('[reportDefinitions] delete error', err && (err.message || err));

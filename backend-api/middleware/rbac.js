@@ -1,73 +1,86 @@
 const Role = require('../models/role');
 const mongoose = require('mongoose');
+const { ProjectIdError, requestProjectId } = require('./projectId');
+const { isGlobalAdmin, userMatchesTeamMember } = require('../utils/projectMembership');
+
+const FULL_ACCESS_ROLES = new Set(['admin', 'cxa']);
+
+const isFullAccessRole = (role) => FULL_ACCESS_ROLES.has(String(role || '').trim().toLowerCase());
+
+const roleDocHas = (roleDoc, permission) => Boolean(roleDoc && Array.isArray(roleDoc.permissions) && roleDoc.permissions.includes(permission));
+
+/**
+ * The one rule for what a person may do in a project. The website's routes and
+ * the Agent both use it. `project` needs `_id` and `team`; it may be null for
+ * permissions that aren't tied to a project.
+ */
+async function hasPermission(user, project, permission) {
+  if (!user) return false;
+  if (isGlobalAdmin(user)) return true;
+
+  const team = project && Array.isArray(project.team) ? project.team : [];
+  const member = team.find((t) => userMatchesTeamMember(t, user));
+  if (member) {
+    if (Array.isArray(member.permissions) && member.permissions.includes(permission)) return true;
+    // 'admin' and 'CxA' (commissioning agent) run the project.
+    if (isFullAccessRole(member.role)) return true;
+    if (member.role) {
+      const roleDoc = await Role.findOne({ name: member.role, scope: 'project', projectId: project._id }).lean();
+      if (roleDocHas(roleDoc, permission)) return true;
+    }
+  }
+
+  // A global role document matching the user's global role
+  const roleName = String(user.role || '').trim();
+  if (!roleName) return false;
+  return roleDocHas(await Role.findOne({ name: roleName, scope: 'global' }).lean(), permission);
+}
+
+/**
+ * Why `user` may not give a team member this role and these permissions, or ''.
+ * Someone who manages the team can't hand out more than they have themselves.
+ */
+async function grantProblem(user, project, { role, permissions = [] }) {
+  const team = project && Array.isArray(project.team) ? project.team : [];
+  const self = team.find((t) => userMatchesTeamMember(t, user));
+  if (isGlobalAdmin(user) || (self && isFullAccessRole(self.role))) return '';
+  if (isFullAccessRole(role)) return 'Only a project admin or CxA can give someone the admin or CxA role';
+  for (const p of permissions) {
+    // eslint-disable-next-line no-await-in-loop
+    if (!await hasPermission(user, project, String(p))) return `You can't give a permission you don't have yourself (${p})`;
+  }
+  return '';
+}
 
 // requirePermission(permission, opts)
-// opts: { projectParam: 'projectId' } - look up project-scoped role from request params/body/query
+// opts: { projectParam: 'projectId' } - where the project id is in the route params.
+// Otherwise it comes from the body or query, which must agree (see projectId.js).
 const requirePermission = (permission, opts = {}) => {
   return async (req, res, next) => {
     try {
       if (!req.user) return res.status(401).send({ error: 'Please authenticate.' });
-
-      // global-admin short-circuit: full access to everything managed by RBAC
-      const userGlobalRole = String(req.user.role || '').trim();
-      const lowerGlobalRole = userGlobalRole.toLowerCase();
-      // Global super roles: grant full access (only for explicit global admin roles)
-      if (['globaladmin','superadmin'].includes(lowerGlobalRole)) return next();
-
-      // Helper to check permissions on a specific role document
-      const checkRoleDoc = (roleDoc) => {
-        if (!roleDoc) return false;
-        const perms = Array.isArray(roleDoc.permissions) ? roleDoc.permissions : [];
-        return perms.includes(permission);
-      };
-
-      // If projectParam is provided, attempt to resolve a project-scoped role first
-      if (opts && opts.projectParam) {
-        const projectId = req.params[opts.projectParam] || (req.body && req.body[opts.projectParam]) || (req.query && req.query[opts.projectParam]);
-        if (projectId) {
-          const pid = String(projectId)
-          if (!mongoose.Types.ObjectId.isValid(pid)) return res.status(400).send({ error: `Invalid ${opts.projectParam}` })
-          // lazy-load Project model to avoid circular deps
-          const Project = require('../models/project');
-          const project = await Project.findById(pid).lean();
-          if (project && Array.isArray(project.team)) {
-            // find user's role entry in project team
-            const userId = String(req.user._id || req.user.id || req.user._id);
-            const member = project.team.find((t) => String(t._id || t.id || t._id) === userId || String((t.email || '')).toLowerCase() === String((req.user.email || '')).toLowerCase());
-            if (member) {
-              // If the member document contains an explicit permissions array, respect it first
-              if (Array.isArray(member.permissions) && member.permissions.includes(permission)) return next();
-              // project admin short-circuit: a team member with role 'admin' or 'CxA' is a project admin
-              // (CxA = commissioning agent / project-level administrator)
-              {
-                const mr = String(member.role || '').trim().toLowerCase()
-                if (mr === 'admin' || mr === 'cxa') return next();
-              }
-              // try to find a project-scoped Role with this name
-              if (member.role) {
-                const roleDoc = await Role.findOne({ name: member.role, scope: 'project', projectId: project._id });
-                if (checkRoleDoc(roleDoc)) return next();
-              }
-            }
-          }
-        }
+      const param = opts && opts.projectParam;
+      let projectId = '';
+      if (param) {
+        projectId = String(req.params[param] || requestProjectId(req) || '');
+        if (projectId && !mongoose.Types.ObjectId.isValid(projectId)) return res.status(400).send({ error: `Invalid ${param}` });
       }
+      if (isGlobalAdmin(req.user)) return next();
 
-      // Fall back to checking a global role document matching the user's global role
-      const roleName = userGlobalRole || '';
-      if (roleName) {
-        // try to find a global role doc first
-        const globalRoleDoc = await Role.findOne({ name: roleName, scope: 'global' });
-        if (checkRoleDoc(globalRoleDoc)) return next();
+      let project = null;
+      if (projectId) {
+        // lazy-load Project model to avoid circular deps
+        const Project = require('../models/project');
+        project = await Project.findById(projectId).select('team').lean();
       }
-
-      // Lastly, check if there is a global role document matching the project-role name if provided
+      if (await hasPermission(req.user, project, permission)) return next();
       return res.status(403).send({ error: 'Forbidden' });
     } catch (err) {
+      if (err instanceof ProjectIdError) return res.status(400).send({ error: err.message });
       console.error('[rbac] permission check error', err && err.message ? err.message : err);
       return res.status(500).send({ error: 'RBAC error' });
     }
   };
 };
 
-module.exports = { requirePermission };
+module.exports = { requirePermission, hasPermission, grantProblem, isFullAccessRole };

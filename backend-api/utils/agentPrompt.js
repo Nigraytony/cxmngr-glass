@@ -12,11 +12,8 @@
 
 const Template = require('../models/template')
 const System = require('../models/system')
-const Space = require('../models/space')
-const Equipment = require('../models/equipment')
-const Task = require('../models/task')
-const Activity = require('../models/activity')
-const Issue = require('../models/issue')
+const { countRecords } = require('./agentTools')
+const { describeLimits } = require('./agentPermissions')
 
 const STATIC_PROMPT = `You are the CXMA Agent, built into CXMA, a building commissioning (Cx) management platform. You work inside one project and act on its records through your tools: tasks, activities, issues, spaces, systems, equipment templates and equipment.
 
@@ -62,25 +59,19 @@ Be concise and practical. Summarise list results rather than dumping data; use s
 const MAX_SNAPSHOT_TEMPLATES = 60
 const MAX_SNAPSHOT_SYSTEMS = 40
 
-async function buildProjectSnapshot(project) {
+/** `access` (utils/agentPermissions) limits it to what the person may see. */
+async function buildProjectSnapshot(project, access) {
   const projectId = project._id
-  const [templates, systems, counts] = await Promise.all([
-    Template.find({ projectId }).select('_id tag title type').sort({ title: 1 }).limit(MAX_SNAPSHOT_TEMPLATES + 1).lean(),
-    System.find({ projectId }).select('_id tag name type').sort({ name: 1 }).limit(MAX_SNAPSHOT_SYSTEMS + 1).lean(),
-    Promise.all([
-      Space.countDocuments({ project: projectId }),
-      System.countDocuments({ projectId }),
-      Template.countDocuments({ projectId }),
-      Equipment.countDocuments({ projectId }),
-      Task.countDocuments({ projectId, deleted: { $ne: true } }),
-      Activity.countDocuments({ projectId }),
-      Issue.countDocuments({ projectId }),
-    ]),
+  const [readTemplates, readSystems] = await Promise.all([access.can('templates.read'), access.can('systems.read')])
+  const [templates, systems, counts, limits] = await Promise.all([
+    readTemplates ? Template.find({ projectId }).select('_id tag title type').sort({ title: 1 }).limit(MAX_SNAPSHOT_TEMPLATES + 1).lean() : [],
+    readSystems ? System.find({ projectId }).select('_id tag name type').sort({ name: 1 }).limit(MAX_SNAPSHOT_SYSTEMS + 1).lean() : [],
+    countRecords(projectId, access),
+    describeLimits(access),
   ])
-  const [spaces, systemCount, templateCount, equipment, tasks, activities, issues] = counts
   const lines = [
     `# Current project: ${String(project.name || 'this project').trim()}`,
-    `Records: ${spaces} spaces, ${systemCount} systems, ${templateCount} templates, ${equipment} equipment, ${tasks} tasks, ${activities} activities, ${issues} issues.`,
+    `Records: ${Object.entries(counts).map(([kind, n]) => `${n} ${kind}`).join(', ') || 'none this person may see'}.`,
   ]
   if (templates.length) {
     lines.push('Templates (id — tag — title — type):')
@@ -88,7 +79,7 @@ async function buildProjectSnapshot(project) {
       lines.push(`- ${t._id} — ${t.tag || ''} — ${t.title || ''} — ${t.type || ''}`)
     }
     if (templates.length > MAX_SNAPSHOT_TEMPLATES) lines.push('- … more; use list_templates')
-  } else {
+  } else if (readTemplates) {
     lines.push('Templates: none yet.')
   }
   if (systems.length) {
@@ -99,6 +90,7 @@ async function buildProjectSnapshot(project) {
     if (systems.length > MAX_SNAPSHOT_SYSTEMS) lines.push('- … more; use list_systems')
   }
   lines.push(`Today's date: ${new Date().toISOString().slice(0, 10)}.`)
+  if (limits) lines.push('', limits)
   return lines.join('\n')
 }
 

@@ -27,7 +27,7 @@ describe('AI providers', function () {
   afterEach(() => { global.fetch = realFetch })
 
   const run = (provider, model, extra = {}) => runAgent(provider, {
-    apiKey: 'k', model, system: ['sys'], messages: [{ role: 'user', content: 'go' }], projectId: '64b000000000000000000001', ...extra,
+    apiKey: 'k', model, system: ['sys'], messages: [{ role: 'user', content: 'go' }], projectId: '64b000000000000000000001', loadAccess: async () => ({ can: async () => true }), ...extra,
   })
 
   // Provider trouble ends the run with an explanation; it does not throw.

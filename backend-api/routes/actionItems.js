@@ -54,7 +54,7 @@ async function loadItemProjectId(req, res, next) {
     if (!item) return res.status(404).send({ error: 'Action item not found' });
     req.query = { ...(req.query || {}), projectId: String(item.projectId) };
     req.body = req.body || {};
-    if (!req.body.projectId) req.body.projectId = item.projectId;
+    req.body.projectId = item.projectId;
     return next();
   } catch (e) {
     console.error('[actionItems] loadItemProjectId error', e && (e.stack || e.message || e));

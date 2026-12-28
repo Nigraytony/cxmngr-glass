@@ -1261,6 +1261,7 @@ router.post('/portal-session', auth, requireBodyField('projectId'), requireObjec
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 10))
     const project = await Project.findById(id)
     if (!project) return res.status(404).json({ error: 'Project not found' })
+    if (!canManageBilling(req.user, project)) return res.status(403).json({ error: 'Not authorized to view billing for this project' })
 
     // Strict project scoping: do not fall back to customer-wide invoices.
     if (!project.stripeSubscriptionId) {

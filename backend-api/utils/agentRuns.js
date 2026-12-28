@@ -20,6 +20,7 @@ const Project = require('../models/project')
 const { isTruthy } = require('../middleware/validate')
 const { runAgent, newUsage } = require('./agentRunner')
 const { planAsText } = require('./agentPlan')
+const { loadAccess } = require('./agentPermissions')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('./agentPrompt')
 const { stepsForStorage, stepsFromStorage } = require('./agentSteps')
 const { getToolLabel } = require('./agentTools')
@@ -159,8 +160,12 @@ async function work(run, fileBlocks, halted, signal, state, save) {
 
   const project = await Project.findById(run.projectId).select(`name ${AI_FIELDS}`).lean()
   if (!project || !project.ai || !project.ai.enabled) return { status: 'failed', message: 'AI is disabled for this project.' }
+  // The job runs with the rights of the person who asked for it.
+  const readAccess = () => loadAccess(run.userId, run.projectId)
+  const access = await readAccess()
+  if (!access.isMember) return { status: 'failed', message: 'You no longer have access to this project.' }
   const { provider, model, apiKey } = projectConnection(project.ai)
-  const [snapshot, messages] = await Promise.all([buildProjectSnapshot(project), buildMessages(run, fileBlocks)])
+  const [snapshot, messages] = await Promise.all([buildProjectSnapshot(project, access), buildMessages(run, fileBlocks)])
 
   const result = await runAgent(provider, {
     apiKey,
@@ -168,6 +173,7 @@ async function work(run, fileBlocks, halted, signal, state, save) {
     system: [STATIC_PROMPT, snapshot],
     messages,
     projectId: String(run.projectId),
+    loadAccess: readAccess,
     ledger: state.steps,
     plan: state.plan,
     usage: state.usage,

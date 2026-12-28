@@ -7,6 +7,8 @@ const System = require('../models/system');
 const { auth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/rbac');
 const runMiddleware = require('../middleware/runMiddleware');
+const { checklistWriteProblem } = require('../utils/checklistAccess');
+const Project = require('../models/project');
 const { requireActiveProject } = require('../middleware/subscription');
 const { requireFeature, enforceLimit } = require('../middleware/planGuard');
 const { requireBodyField, requireObjectIdBody, requireObjectIdParam, isObjectId } = require('../middleware/validate');
@@ -387,6 +389,10 @@ router.patch(
         const normalized = normalizeMixedJsonArray(incoming.checklists);
         if (normalized === null) return res.status(400).json({ error: 'Invalid checklists' });
         incoming.checklists = normalized;
+        const existing = await System.findById(req.params.id).select('projectId checklists').lean();
+        const project = existing && await Project.findById(existing.projectId).select('team').lean();
+        const problem = checklistWriteProblem(req.user, project, existing && existing.checklists, normalized);
+        if (problem) return res.status(403).json({ error: problem });
       }
       if (wantsFunctionalTests) {
         const normalized = normalizeMixedJsonArray(incoming.functionalTests);

@@ -29,6 +29,7 @@ const Space = require('../models/space')
 const Template = require('../models/template')
 const { listPresets, getPreset, buildTemplateDoc } = require('./templatePresets')
 const System = require('../models/system')
+const { checklistWriteProblem } = require('./checklistAccess')
 const content = require('./agentContent')
 const { mergeAttributeKeys } = require('./templatePush')
 
@@ -895,7 +896,7 @@ function resolveContentTarget(input) {
 
 // Load one template/equipment, apply a pure content operation, save only the
 // fields it changed, and answer with a compact summary.
-async function editContent(input, projectId, apply) {
+async function editContent(input, { projectId, access }, apply) {
   const t = resolveContentTarget(input)
   if (t.error) return { success: false, error: t.error }
   const doc = await t.Model.findOne({ _id: input.id, projectId }).lean()
@@ -906,6 +907,10 @@ async function editContent(input, projectId, apply) {
   } catch (e) {
     if (e instanceof content.ContentError) return { success: false, error: e.message }
     throw e
+  }
+  if (access && t.kind === 'equipment' && out.set.checklists) {
+    const problem = checklistWriteProblem(access.user, access.project, doc.checklists, out.set.checklists)
+    if (problem) return { success: false, error: problem }
   }
   const updated = await t.Model.findOneAndUpdate({ _id: input.id, projectId }, { $set: out.set }, { new: true }).lean()
   return {
@@ -1028,6 +1033,25 @@ function compactForModel(toolName, result) {
 // Tool executor
 // ---------------------------------------------------------------------------
 
+/** How many records of each kind the project has; with `access`, only the kinds the person may see. */
+async function countRecords(projectId, access) {
+  const counts = {
+    spaces: () => Space.countDocuments({ project: projectId }),
+    systems: () => System.countDocuments({ projectId }),
+    templates: () => Template.countDocuments({ projectId }),
+    equipment: () => Equipment.countDocuments({ projectId }),
+    tasks: () => Task.countDocuments({ projectId, deleted: { $ne: true } }),
+    activities: () => Activity.countDocuments({ projectId }),
+    issues: () => Issue.countDocuments({ projectId }),
+  }
+  const entries = await Promise.all(Object.entries(counts).map(async ([kind, count]) => (
+    !access || await access.can(`${kind}.read`) ? [kind, await count()] : null
+  )))
+  return Object.fromEntries(entries.filter(Boolean))
+}
+
+// Does no permission checks of its own: the runner calls toolProblem()
+// (agentPermissions) first. Seeds and tests may call it directly.
 async function executeTool(toolName, toolInput, context) {
   const { projectId } = context
   if (!projectId) return { success: false, error: 'No project context available' }
@@ -1040,19 +1064,7 @@ async function executeTool(toolName, toolInput, context) {
 
       // ── PROJECT OVERVIEW ────────────────────────────────────────────
       case 'get_project_summary': {
-        const [spaces, systems, templates, equipment, tasks, activities, issues] = await Promise.all([
-          Space.countDocuments({ project: projectId }),
-          System.countDocuments({ projectId }),
-          Template.countDocuments({ projectId }),
-          Equipment.countDocuments({ projectId }),
-          Task.countDocuments({ projectId, deleted: { $ne: true } }),
-          Activity.countDocuments({ projectId }),
-          Issue.countDocuments({ projectId }),
-        ])
-        return {
-          success: true,
-          record: { spaces, systems, templates, equipment, tasks, activities, issues },
-        }
+        return { success: true, record: await countRecords(projectId, context.access) }
       }
 
       // ── TASKS ────────────────────────────────────────────────────────
@@ -1511,47 +1523,47 @@ async function executeTool(toolName, toolInput, context) {
 
       // ── COMMISSIONING CONTENT (templates + equipment) ───────────────
       case 'add_checklist_section':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.addChecklistSection(doc.checklists, input)
           return { set: { checklists: r.checklists }, change: { addedSection: r.section } }
         })
       case 'update_checklist_section':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.updateChecklistSection(doc.checklists, input)
           return { set: { checklists: r.checklists }, change: { updatedSection: r.section } }
         })
       case 'remove_checklist_section':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.removeChecklistSection(doc.checklists, input.section_number)
           return { set: { checklists: r.checklists }, change: { removedSection: r.removed } }
         })
       case 'add_functional_test':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.addFunctionalTest(doc.functionalTests, input, normalizeFunctionalTest)
           return { set: { functionalTests: r.functionalTests }, change: { addedTest: r.test } }
         })
       case 'update_functional_test':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.updateFunctionalTest(doc.functionalTests, input, normalizeFunctionalTest)
           return { set: { functionalTests: r.functionalTests }, change: { updatedTest: r.test } }
         })
       case 'remove_functional_test':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.removeFunctionalTest(doc.functionalTests, input.test_number)
           return { set: { functionalTests: r.functionalTests }, change: { removedTest: r.removed } }
         })
       case 'upsert_components':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.upsertComponents(doc.components, input.components)
           return { set: { components: r.components }, change: { componentsAdded: r.added, componentsUpdated: r.updated } }
         })
       case 'remove_components':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           const r = content.removeComponents(doc.components, input.tags)
           return { set: { components: r.components }, change: { componentsRemoved: r.removed } }
         })
       case 'set_attributes':
-        return editContent(input, projectId, (doc) => {
+        return editContent(input, context, (doc) => {
           if (!Array.isArray(input.attributes) && !Array.isArray(input.remove_keys)) {
             throw new content.ContentError('Give attributes to set and/or remove_keys to delete.')
           }
@@ -1575,6 +1587,7 @@ async function executeTool(toolName, toolInput, context) {
 module.exports = {
   getClaudeTools,
   executeTool,
+  countRecords,
   getRecordName,
   getToolLabel,
   compactForModel,

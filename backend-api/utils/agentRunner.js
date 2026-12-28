@@ -3,6 +3,8 @@
  *
  *  - Tool calls in one model turn run concurrently, except calls that touch
  *    the same record, which run in order (they read-modify-write it).
+ *  - Every call is checked against the rights of the person who asked
+ *    (agentPermissions), read afresh for each turn.
  *  - The model reads a compact view of each tool result (compactForModel);
  *    the UI gets a step describing what changed (agentSteps).
  *  - The step ledger is replayed into history so the next turn knows what
@@ -23,6 +25,7 @@ const {
 const { buildStep, isMutation } = require('./agentSteps')
 const { PLAN_TOOL, normalizePlan, unfinishedSteps } = require('./agentPlan')
 const { openConversation } = require('./ai')
+const { toolProblem, allowedTools } = require('./agentPermissions')
 
 // Small content tools mean more calls per build; a full template is ~10 calls
 // but they arrive in 2–3 model turns because they run in parallel.
@@ -81,8 +84,9 @@ function statusFor(calls) {
  * Run one model turn's tool calls. Returns results in the same order as
  * `calls`, each with the compact JSON the model should read. Once aborted, no
  * further call starts; those have no result.
+ * `loadAccess` reads what the person may do; without it nothing is allowed.
  */
-async function runToolCalls(calls, { projectId, emit, ledger, isAborted }) {
+async function runToolCalls(calls, { projectId, loadAccess, emit, ledger, isAborted }) {
   const work = calls.filter((c) => c.name !== PLAN_TOOL.name)
   if (emit && work.length) emit({ type: 'status', text: statusFor(work) })
   const groups = new Map()
@@ -92,6 +96,7 @@ async function runToolCalls(calls, { projectId, emit, ledger, isAborted }) {
     groups.get(key).push(i)
   })
   const results = new Array(calls.length)
+  const access = work.length && loadAccess ? await loadAccess() : null
   await Promise.all([...groups.values()].map(async (indexes) => {
     for (const i of indexes) {
       const call = calls[i]
@@ -105,10 +110,14 @@ async function runToolCalls(calls, { projectId, emit, ledger, isAborted }) {
       }
       let result
       try {
-        // eslint-disable-next-line no-await-in-loop
-        result = call.invalid
-          ? { success: false, error: 'The input was not valid JSON, so nothing ran. Send the call again with complete JSON.' }
-          : await executeTool(call.name, call.input || {}, { projectId })
+        if (call.invalid) {
+          result = { success: false, error: 'The input was not valid JSON, so nothing ran. Send the call again with complete JSON.' }
+        } else {
+          // eslint-disable-next-line no-await-in-loop
+          const problem = await toolProblem(access, call.name, call.input || {})
+          // eslint-disable-next-line no-await-in-loop
+          result = problem ? { success: false, error: problem } : await executeTool(call.name, call.input || {}, { projectId, access })
+        }
       } catch (e) {
         result = { success: false, error: (e && e.message) || 'Tool failed' }
       }
@@ -185,18 +194,19 @@ function newUsage() {
  * job; `ledger` and `usage` are updated in place.
  * Never throws for provider trouble: `stopped` is 'error' and the reply says why.
  */
-async function runAgent(provider, { apiKey, model, system, messages, projectId, emit, isAborted, signal, ledger = [], plan = [], usage = newUsage() }) {
+async function runAgent(provider, { apiKey, model, system, messages, projectId, loadAccess, emit, isAborted, signal, ledger = [], plan = [], usage = newUsage() }) {
   let currentPlan = plan
   const send = (ev) => {
     if (ev.type === 'plan') currentPlan = ev.plan
     if (emit) emit(ev)
   }
+  const tools = await allowedTools(loadAccess ? await loadAccess() : null, getClaudeTools())
   const chat = openConversation(provider, {
     apiKey,
     model,
     system,
     messages,
-    tools: [...getClaudeTools(), PLAN_TOOL],
+    tools: [...tools, PLAN_TOOL],
     signal,
     onToolStart: (name) => send({ type: 'status', text: name === PLAN_TOOL.name ? 'Updating the checklist…' : `Preparing: ${getToolLabel(name)}…` }),
   })
@@ -247,7 +257,7 @@ async function runAgent(provider, { apiKey, model, system, messages, projectId, 
       break
     }
 
-    const results = await runToolCalls(reply.calls, { projectId, emit: send, ledger, isAborted })
+    const results = await runToolCalls(reply.calls, { projectId, loadAccess, emit: send, ledger, isAborted })
     if (isAborted && isAborted()) { stopped = 'aborted'; break }
     chat.addResults(results.map((r) => ({ call: r.call, json: r.modelJson, ok: Boolean(r.result && r.result.success) })))
   }

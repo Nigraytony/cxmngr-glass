@@ -5,7 +5,7 @@ const Project = require('../models/project');
 const User = require('../models/user');
 const { requireActiveProject } = require('../middleware/subscription');
 const { auth } = require('../middleware/auth');
-const { requirePermission } = require('../middleware/rbac');
+const { requirePermission, grantProblem, isFullAccessRole } = require('../middleware/rbac');
 const { requireNotDisabled } = require('../middleware/killSwitch');
 const { rateLimit } = require('../middleware/rateLimit');
 const { signOfflineGrant, OFFLINE_GRANT_TTL_DAYS } = require('../utils/jwt');
@@ -774,6 +774,18 @@ router.post('/addUser', auth, requirePermission('projects.users.manage', { proje
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).send({ error: 'Invalid email' })
     req.body.email = email
 
+    {
+      const project = await Project.findById(req.body.projectId).select('team roleTemplates').lean()
+      const templates = (project && project.roleTemplates) || []
+      const templateId = req.body.roleTemplateId || req.body.templateId || req.body.roleTemplate
+      const given = templates.filter((t) => String(t._id) === String(templateId) || String(t.name) === String(req.body.role))
+      for (const grant of [{ role: req.body.role }, ...given.map((t) => ({ role: t.name, permissions: t.permissions || [] }))]) {
+        // eslint-disable-next-line no-await-in-loop
+        const problem = await grantProblem(req.user, project, grant)
+        if (problem) return res.status(403).send({ error: problem })
+      }
+    }
+
     // Detect if server is replica set (supports transactions)
     let isReplica = false;
     try {
@@ -1452,6 +1464,9 @@ router.delete('/:id/team/:memberId', auth, requireObjectIdParam('id'), requirePe
     // Prevent removing the last admin
     const role = String(member.role || '').toLowerCase()
     const isAdminRole = (role === 'admin' || role === 'globaladmin' || role === 'superadmin')
+    if (isFullAccessRole(role) && await grantProblem(req.user, project, { role })) {
+      return res.status(403).send({ error: 'Only a project admin or CxA can remove an admin or CxA' })
+    }
     if (isAdminRole) {
       const adminCount = team.reduce((acc, t) => {
         const r = String((t && t.role) || '').toLowerCase()
@@ -2085,6 +2100,8 @@ router.post('/:id/roles', auth, requireObjectIdParam('id'), requirePermission('p
 
     const { name, description, permissions } = req.body || {};
     if (!name || !String(name).trim()) return res.status(400).send({ error: 'name is required' });
+    const problem = await grantProblem(req.user, project, { role: name, permissions: Array.isArray(permissions) ? permissions : [] })
+    if (problem) return res.status(403).send({ error: problem })
 
     const tpl = {
       name: String(name).trim(),
@@ -2119,6 +2136,10 @@ router.put('/:id/roles/:roleId', auth, requireObjectIdParam('id'), requireObject
     if (idx === -1) return res.status(404).send({ error: 'Role template not found' });
 
     const { name, description, permissions } = req.body || {};
+    const before = project.roleTemplates[idx]
+    const added = (Array.isArray(permissions) ? permissions : []).filter((perm) => !(before.permissions || []).includes(String(perm)))
+    const problem = await grantProblem(req.user, project, { role: isFullAccessRole(before.name) ? before.name : name, permissions: added })
+    if (problem) return res.status(403).send({ error: problem })
     if (typeof name !== 'undefined') project.roleTemplates[idx].name = String(name || project.roleTemplates[idx].name).trim();
     if (typeof description !== 'undefined') project.roleTemplates[idx].description = description ? String(description) : '';
     if (typeof permissions !== 'undefined') project.roleTemplates[idx].permissions = Array.isArray(permissions) ? permissions.map(String) : [];
@@ -2170,6 +2191,11 @@ router.put('/:id/team/:memberId/permissions', auth, requireObjectIdParam('id'), 
 
     // Optionally update role if provided (allow permissions modal to change role via template)
     const newRole = req.body && req.body.role ? String(req.body.role).trim() : null;
+
+    const current = project.team[idx]
+    const added = incoming.filter((perm) => !(current.permissions || []).includes(perm))
+    const problem = await grantProblem(req.user, project, { role: isFullAccessRole(current.role) ? current.role : newRole, permissions: added })
+    if (problem) return res.status(403).send({ error: problem })
 
     project.team[idx].permissions = incoming;
     if (newRole) project.team[idx].role = newRole;

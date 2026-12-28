@@ -650,7 +650,7 @@ async function loadIssueProjectId(req, res, next) {
     if (!issue) return res.status(404).send({ error: 'Issue not found' })
     req.query = { ...(req.query || {}), projectId: String(issue.projectId) }
     req.body = req.body || {}
-    if (!req.body.projectId) req.body.projectId = issue.projectId
+    req.body.projectId = issue.projectId
     return next()
   } catch (e) {
     return sendServerError(res, e, 'Failed to resolve issue project')

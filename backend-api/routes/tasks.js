@@ -400,7 +400,7 @@ async function loadTaskProjectId(req, res, next) {
     if (!task) return res.status(404).send({ error: 'Task not found' })
     req.query = { ...(req.query || {}), projectId: String(task.projectId) }
     req.body = req.body || {}
-    if (!req.body.projectId) req.body.projectId = task.projectId
+    req.body.projectId = task.projectId
     return next()
   } catch (e) {
     return sendServerError(res, e, 'Failed to resolve task project')
