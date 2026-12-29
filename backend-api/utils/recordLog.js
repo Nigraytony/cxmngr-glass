@@ -168,7 +168,7 @@ async function logMany(kind, ids, projectId, user, { action, message, projectMes
 const WRITTEN_BY_SERVER = new Set([
   'create', 'update', 'delete', 'equipment.save', 'equipment.delete', 'checklist.save', 'fpt.save', 'component.update',
 ])
-const PROJECT_WRITTEN_BY_SERVER = /^(activity|template)\.(create|update|delete|duplicate|components\.update)$/
+const PROJECT_WRITTEN_BY_SERVER = new RegExp(`^(${Object.values(KINDS).map((k) => k.type).join('|')})\\.(create|update|delete|import|duplicate|components\\.update)$`)
 
 const isServerEntry = (event) => WRITTEN_BY_SERVER.has(event.type)
 const isServerProjectEntry = (event) => PROJECT_WRITTEN_BY_SERVER.test(event.type)
@@ -289,5 +289,5 @@ function readLogs(kind, { canView } = {}) {
 }
 
 module.exports = {
-  changesBetween, logCreated, logUpdated, logDeleted, logMany, isServerEntry, isServerProjectEntry, newestFirst, readLogs, visibleProjectLogs,
+  changesBetween, personName, logCreated, logUpdated, logDeleted, logMany, isServerEntry, isServerProjectEntry, newestFirst, readLogs, visibleProjectLogs,
 }

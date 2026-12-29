@@ -335,7 +335,7 @@
                     {{ member.firstName }} {{ member.lastName }}
                   </div>
                   <div class="text-xs text-white/70">
-                    {{ member.email }} • {{ member.role }}
+                    {{ [member.email, member.role].filter(Boolean).join(' • ') }}
                   </div>
                 </div>
                 <div class="flex items-center gap-3">

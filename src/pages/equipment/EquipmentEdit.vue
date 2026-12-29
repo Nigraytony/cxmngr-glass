@@ -1179,7 +1179,14 @@
               Save Checklists
             </button>
           </div>
+          <p
+            v-if="hides('checklists')"
+            class="text-sm text-white/70"
+          >
+            Your role can't open checklists on this project. A project admin or CxA can change that.
+          </p>
           <ChecklistPanel
+            v-else
             v-model="checklists"
             :access="checklistsAccess"
             :project-id="String(form.projectId || projectStore.currentProjectId || '')"
@@ -1196,13 +1203,20 @@
           v-else-if="currentTab === 'FPT'"
           class="space-y-3"
         >
+          <p
+            v-if="hides('functionalTests')"
+            class="text-sm text-white/70"
+          >
+            Your role can't open functional tests on this project. A project admin or CxA can change that.
+          </p>
           <div
-            v-if="!canEditFpt"
+            v-else-if="!canEditFpt"
             class="rounded-md border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
           >
             Read-only: you don't have permission to edit FPT. Ask a project admin/CxA to grant <span class="font-mono text-amber-100/90">equipment.functionalTests.update</span>.
           </div>
           <FunctionalTestsPanel
+            v-if="!hides('functionalTests')"
             v-model="functionalTests"
             :project-id="String(form.projectId || projectStore.currentProjectId || '')"
             :equipment-id="String(form.id || (form as any)._id || id)"
@@ -3528,6 +3542,8 @@ const checklists = computed<any[]>({
     (form.value as any).checklists = Array.isArray(v) ? v : []
   }
 })
+/** Checklists and tests can be off limits for someone's role; the server then leaves them out. */
+const hides = (part: 'checklists' | 'functionalTests') => ((form.value as any).hiddenContent || []).includes(part)
 const checklistsAccess = computed(() => checklistAccess(projectStore.currentProject, authStore.user, 'equipment.checklists.update'))
 const canSaveChecklists = computed(() => checklistsAccess.value.canEdit || checklists.value.some((s: any) => canAnswerChecklist(checklistsAccess.value, s)))
 const functionalTests = computed<any[]>({

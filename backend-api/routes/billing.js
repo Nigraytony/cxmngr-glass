@@ -19,6 +19,7 @@ const plans = require('../config/plans');
 const { auth } = require('../middleware/auth');
 const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam } = require('../middleware/validate');
 const { userMatchesTeamMember } = require('../utils/projectMembership');
+const { canManageBilling } = require('../utils/billingAccess')
 
 function normalizeShortString(value, { maxLen = 128 } = {}) {
   if (value === undefined || value === null) return null;
@@ -45,25 +46,6 @@ function validateProrationBehavior(value) {
 }
 
 // Helper to determine if the requester can manage billing for this project.
-function canManageBilling(user, project) {
-  if (!user || !project) return false;
-  const userId = String(user._id || user.id || '');
-  const role = user.role || 'user';
-
-  // Global roles can manage billing for all projects.
-  if (role === 'globaladmin' || role === 'superadmin') return true;
-
-  // Billing admin is explicitly allowed.
-  if (project.billingAdminUserId && String(project.billingAdminUserId) === userId) return true;
-
-  // Project team admins can manage billing.
-  const team = Array.isArray(project.team) ? project.team : [];
-  const member = team.find((t) => userMatchesTeamMember(t, user));
-  if (member && (member.role === 'admin' || member.role === 'globaladmin')) return true;
-
-  return false;
-}
-
 // Simple ping endpoint to verify connectivity without auth
 router.get('/ping', (req, res) => {
   console.log('[stripe-ping] ping received');

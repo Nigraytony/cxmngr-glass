@@ -30,8 +30,9 @@ const path = require('path');
 const sanitizeHtml = require('sanitize-html');
 const XLSX = require('xlsx')
 const { buildSafeRegex } = require('../utils/search')
+const { contentFilter } = require('../utils/recordContent')
 const { normalizeLogEvent } = require('../utils/logEvent')
-const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs } = require('../utils/recordLog')
+const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs, personName } = require('../utils/recordLog')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
 router.param('id', (req, res, next, value) => {
@@ -403,6 +404,13 @@ router.post(
 
 const MAX_PHOTOS = 16
 
+/** A piece of equipment as this person may see it. */
+async function equipmentFor(user, doc) {
+  if (!doc) return doc
+  const project = await Project.findById(doc.projectId).select('team').lean()
+  return (await contentFilter(user, project, 'equipment'))(toPlainEquipment(doc))
+}
+
 function toPlainEquipment(doc) {
   if (!doc) return doc
   const e = (typeof doc.toObject === 'function') ? doc.toObject() : JSON.parse(JSON.stringify(doc))
@@ -441,8 +449,7 @@ router.get('/:id/logs', auth, requireObjectIdParam('id'), loadEquipmentProjectId
 router.post('/:id/logs', auth, requireObjectIdParam('id'), loadEquipmentProjectId, requireFeature('equipment'), requirePermission('equipment.update', { projectParam: 'projectId' }), requireActiveProject, async (req, res) => {
   try {
     const id = req.params.id
-    const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
-    const event = normalizeLogEvent(req.body, { byFallback })
+    const event = normalizeLogEvent(req.body, { user: personName(req.user) })
     if (!event) return res.status(400).send({ error: 'type is required' })
     if (isServerEntry(event)) return res.status(201).send({ ok: true })
     const updated = await Equipment.findByIdAndUpdate(
@@ -976,7 +983,8 @@ router.get('/export', auth, requireFeature('equipment'), requirePermission('equi
     const filtersErr = await applyEquipmentListFilters({ filter, query: req.query, projectObjectId })
     if (filtersErr) return res.status(400).send({ error: filtersErr })
     const items = await Equipment.find(filter).lean()
-    const records = items.map(toPlainEquipment)
+    const project = await Project.findById(projectId).select('team').lean()
+    const records = items.map(toPlainEquipment).map(await contentFilter(req.user, project, 'equipment'))
 
     // XLSX is the only supported export format.
     {
@@ -1310,7 +1318,7 @@ router.get('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, req
     ])
 
     res.status(200).send({
-      ...toPlainEquipment(equipment),
+      ...await equipmentFor(req.user, equipment),
       docsPhotosCount: Number(docsPhotosCount || 0),
       docsAttachmentsCount: Number(docsAttachmentsCount || 0),
     });
@@ -1460,9 +1468,9 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
       { new: true, runValidators: true }
     );
     if (result.notFound) return res.status(404).send();
-    if (result.conflict) return sendConflict(res, result.current);
+    if (result.conflict) return sendConflict(res, await equipmentFor(req.user, result.current));
     await logUpdated('equipment', equipment, result.updated, req.user)
-    res.status(200).send(toPlainEquipment(result.updated));
+    res.status(200).send(await equipmentFor(req.user, result.updated));
   } catch (error) {
     console.error('[equipment] update error', error && (error.stack || error.message || error))
     res.status(400).send({ error: error && error.message ? String(error.message) : 'Failed to update equipment' });
@@ -1508,7 +1516,7 @@ function findPhoto(req, res, { photos, access }) {
 // Photos are changed in one step and leave the record's version alone, so a
 // photo never undoes or blocks what someone else is saving on the record.
 async function sendWithPhotos(req, res) {
-  res.status(200).send(toPlainEquipment(await Equipment.findById(req.params.id)))
+  res.status(200).send(await equipmentFor(req.user, await Equipment.findById(req.params.id)))
 }
 
 // Upload photos for an equipment (multipart/form-data)
@@ -1624,7 +1632,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, 
     }
 
     await logDeleted('equipment', equipment, req.user)
-    res.status(200).send(toPlainEquipment(equipment));
+    res.status(200).send(await equipmentFor(req.user, equipment));
   } catch (error) {
     console.error('[equipment] report error', error && (error.stack || error.message || error))
     res.status(500).send({ error: 'Failed to generate equipment report' });
@@ -1681,7 +1689,7 @@ router.post('/:id/attachments', auth, requireNotDisabled('uploads'), requireObje
     equipment.attachments = Array.isArray(equipment.attachments) ? equipment.attachments : []
     for (const u of urls) equipment.attachments.push({ filename: u.filename, url: u.url, type: u.type, uploadedBy: req.user ? req.user._id : undefined, createdAt: new Date() });
     await equipment.save();
-    res.status(200).send(toPlainEquipment(equipment));
+    res.status(200).send(await equipmentFor(req.user, equipment));
   } catch (error) {
     console.error('[equipment] attachments upload error', error && (error.stack || error.message || error));
     res.status(500).send({ error: 'Upload failed' });
@@ -1709,7 +1717,7 @@ router.delete('/:id/attachments/:index', auth, requireNotDisabled('uploads'), re
     await equipment.save();
 
     tryDeleteLocalUpload({ url: removed && removed.url, prefix: `equipment/${req.params.id}` })
-    res.status(200).send(toPlainEquipment(equipment));
+    res.status(200).send(await equipmentFor(req.user, equipment));
   } catch (error) {
     console.error('[equipment] remove attachment error', error);
     res.status(500).send({ error: 'Failed to remove attachment' });

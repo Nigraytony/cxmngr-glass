@@ -24,7 +24,7 @@ const path = require('path');
 const sanitizeHtml = require('sanitize-html');
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
-const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs } = require('../utils/recordLog')
+const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs, personName } = require('../utils/recordLog')
 const { commentsOnly, saveAccess, planComments, addComments } = require('../utils/comments')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
@@ -939,8 +939,7 @@ router.post('/:id/logs', auth, requireObjectIdParam('id'), loadIssueProjectId, r
     await runMiddleware(req, res, requirePermission('issues.update', { projectParam: 'projectId' }))
     await runMiddleware(req, res, requireActiveProject)
     const id = req.params.id
-    const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
-    const event = normalizeLogEvent(req.body, { byFallback })
+    const event = normalizeLogEvent(req.body, { user: personName(req.user) })
     if (!event) return res.status(400).send({ error: 'type is required' })
     if (isServerEntry(event)) return res.status(201).send({ ok: true })
     // Cap total size to last 5000 entries

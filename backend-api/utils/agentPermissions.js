@@ -36,8 +36,8 @@ const TOOL_PERMISSIONS = {
 // Tools that edit part of a template or equipment item. On a template they all
 // need templates.update; on equipment, checklists and tests have their own.
 const EQUIPMENT_CONTENT_PERMISSIONS = {
-  get_checklist_section: 'equipment.read',
-  get_functional_test: 'equipment.read',
+  get_checklist_section: ['equipment.read', 'equipment.checklists.read'],
+  get_functional_test: ['equipment.read', 'equipment.functionalTests.read'],
   add_checklist_section: 'equipment.checklists.update',
   update_checklist_section: 'equipment.checklists.update',
   remove_checklist_section: 'equipment.checklists.update',
@@ -54,7 +54,7 @@ function requiredPermissions(tool, input = {}) {
   if (Object.prototype.hasOwnProperty.call(TOOL_PERMISSIONS, tool)) return TOOL_PERMISSIONS[tool]
   if (!Object.prototype.hasOwnProperty.call(EQUIPMENT_CONTENT_PERMISSIONS, tool)) return null
   const kind = String((input && input.record_type) || '').toLowerCase()
-  if (kind === 'equipment') return [EQUIPMENT_CONTENT_PERMISSIONS[tool]]
+  if (kind === 'equipment') return [].concat(EQUIPMENT_CONTENT_PERMISSIONS[tool])
   if (kind === 'template') return [tool.startsWith('get_') ? 'templates.read' : 'templates.update']
   return null
 }

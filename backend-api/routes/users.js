@@ -140,7 +140,6 @@ async function hydrateUserProjects(userObj) {
         description: proj ? proj.description : (typeof p === 'object' && p ? p.description : undefined),
         subscriptionTier: proj ? proj.subscriptionTier : (typeof p === 'object' && p ? p.subscriptionTier : undefined),
         subscriptionFeatures: proj ? proj.subscriptionFeatures : (typeof p === 'object' && p ? p.subscriptionFeatures : undefined),
-        stripePriceId: proj ? proj.stripePriceId : (typeof p === 'object' && p ? p.stripePriceId : undefined),
         // Expose only non-secret AI flags used for gating UI
         ai: proj && proj.ai ? { enabled: !!proj.ai.enabled, provider: proj.ai.provider, model: proj.ai.model, hasKey: !!proj.ai.hasKey } : (typeof p === 'object' && p ? p.ai : undefined),
         role: role || 'user',

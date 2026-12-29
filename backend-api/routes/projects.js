@@ -27,7 +27,8 @@ const { isObjectId, requireObjectIdParam } = require('../middleware/validate')
 const sanitizeHtml = require('sanitize-html')
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
-const { isServerProjectEntry, newestFirst, visibleProjectLogs } = require('../utils/recordLog')
+const { projectFor } = require('../utils/projectView')
+const { isServerProjectEntry, newestFirst, visibleProjectLogs, personName } = require('../utils/recordLog')
 const plans = require('../config/plans')
 const standardTeamRoles = require('../config/standardTeamRoles')
 const { ensureDefaultProjectRoleTemplates } = require('../utils/defaultProjectRoleTemplates')
@@ -340,7 +341,7 @@ router.post('/', auth, async (req, res) => {
     });
     await project.save();
 
-    res.status(201).send(project);
+    res.status(201).send(await projectFor(req.user, project));
   } catch (error) {
     console.error('[projects] create error', error && (error.stack || error.message || error))
     res.status(400).send({ error: error && error.message ? String(error.message) : 'Failed to create project' });
@@ -465,7 +466,8 @@ router.get('/', auth, async (req, res) => {
       .limit(perPage)
       .lean();
 
-    return res.status(200).send({ items, total, page, limit: perPage, totalPages });
+    const shown = await Promise.all(items.map((p) => projectFor(req.user, p)))
+    return res.status(200).send({ items: shown, total, page, limit: perPage, totalPages });
   } catch (error) {
     console.error('list projects error', error);
     return res.status(500).send({ error: 'Failed to list projects' });
@@ -552,7 +554,7 @@ router.get('/:id', auth, requireObjectIdParam('id'), requireProjectMember, async
     if (!project) {
       return res.status(404).send();
     }
-    res.status(200).send(project);
+    res.status(200).send(await projectFor(req.user, project));
   } catch (error) {
     console.error('[projects] get error', error && (error.stack || error.message || error))
     res.status(500).send({ error: 'Failed to load project' });
@@ -643,7 +645,7 @@ router.put('/:id', auth, requireObjectIdParam('id'), requirePermission('projects
     if (!project) {
       return res.status(404).send();
     }
-    res.status(200).send(project);
+    res.status(200).send(await projectFor(req.user, project));
   } catch (error) {
     console.error('[projects] update error', error && (error.stack || error.message || error))
     res.status(400).send({ error: error && error.message ? String(error.message) : 'Failed to update project' });
@@ -1377,7 +1379,7 @@ router.post('/:id/archive', auth, requireObjectIdParam('id'), requirePermission(
     }
 
     await project.save()
-    return res.status(200).send(project)
+    return res.status(200).send(await projectFor(req.user, project))
   } catch (error) {
     console.error('archive project error', error);
     return res.status(500).send({ error: 'Failed to archive project' });
@@ -1444,7 +1446,7 @@ router.post('/:id/restore', auth, requireObjectIdParam('id'), requirePermission(
     project.restoredBy = req.user && (req.user._id || req.user.id) || null
     await project.save()
 
-    return res.status(200).send(project)
+    return res.status(200).send(await projectFor(req.user, project))
   } catch (error) {
     console.error('restore project error', error);
     return res.status(500).send({ error: 'Failed to restore project' });
@@ -1479,7 +1481,7 @@ router.patch('/:id/status', auth, requireObjectIdParam('id'), requirePermission(
 
     project.status = next
     await project.save()
-    return res.status(200).send(project)
+    return res.status(200).send(await projectFor(req.user, project))
   } catch (error) {
     console.error('[projects] set status error', error && (error.stack || error.message || error))
     return res.status(400).send({ error: error && error.message ? String(error.message) : 'Failed to update status' })
@@ -1516,8 +1518,7 @@ router.post('/:id/logs', auth, requireObjectIdParam('id'), requireProjectMember,
     const project = await Project.findById(id).select('team').lean()
     if (!project) return res.status(404).send({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).send({ error: 'Forbidden' })
-    const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
-    const event = normalizeLogEvent(req.body, { byFallback })
+    const event = normalizeLogEvent(req.body, { user: personName(req.user) })
     if (!event) return res.status(400).send({ error: 'type is required' })
     // The checklist and test panels name the kind of record here.
     const about = req.body && req.body.scope && req.body.scope.entity
