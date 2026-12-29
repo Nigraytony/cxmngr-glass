@@ -151,7 +151,7 @@ const activitySchema = new mongoose.Schema({
   metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
   labels: [{ type: String }],
   // Activity-level audit logs (flexible schema)
-  logs: [{ type: mongoose.Schema.Types.Mixed, default: [] }],
+  logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false }, // only the logs routes load these
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 });

@@ -25,7 +25,7 @@
       v-else
       class="w-full rounded-2xl p-4 md:p-6 bg-white/6 backdrop-blur-xl border border-white/10"
     >
-      <!-- Tabs header: Info, Components, Photos, Attachments, Checklists, FPT, Instances -->
+      <!-- Tabs header: Info, Components, Photos, Attachments, Checklists, FPT, Instances, Logs -->
       <div class="mb-4 md:mb-6">
         <div
           role="tablist"
@@ -191,6 +191,21 @@
             /><path
               d="M7 8h10M7 12h6M7 16h8"
               stroke-width="1.5"
+            /></svg>
+            <svg
+              v-else-if="t === 'Logs'"
+              xmlns="http://www.w3.org/2000/svg"
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+            ><path
+              d="M7 4h10a2 2 0 0 1 2 2v14H5V6a2 2 0 0 1 2-2z"
+              stroke-width="1.5"
+            /><path
+              d="M8 9h8M8 13h8M8 17h6"
+              stroke-width="1.5"
+              stroke-linecap="round"
             /></svg>
             <span>{{ t }}</span>
             <span
@@ -691,6 +706,13 @@
           />
         </div>
         
+        <RecordLogs
+          v-else-if="currentTab === 'Logs'"
+          resource="templates"
+          :record-id="id"
+          title="Template logs"
+        />
+
         <!-- Instances Tab -->
         <div
           v-else-if="currentTab === 'Instances'"
@@ -1213,6 +1235,7 @@ import lists from '../../lists.js'
 import AzurePhotosPanel from '../../components/photos/AzurePhotosPanel.vue'
 import AzureAttachmentsPanel from '../../components/attachments/AzureAttachmentsPanel.vue'
 import ComponentsPanel from '../../components/ComponentsPanel.vue'
+import RecordLogs from '../../components/RecordLogs.vue'
 import Spinner from '../../components/Spinner.vue'
 import http from '../../utils/http'
 import { confirm as inlineConfirm } from '../../utils/confirm'
@@ -1352,8 +1375,8 @@ const crumbs = computed(() => [
   { text: (form.value?.tag || form.value?.title || 'Edit'), to: `/templates/${id.value}` }
 ])
 
-// tabs state: Info, Components, Photos, Attachments, Checklists, FPT, Instances
-const tabs = ['Info', 'Components', 'Photos', 'Attachments', 'Checklists', 'FPT', 'Instances'] as const
+// tabs state: Info, Components, Photos, Attachments, Checklists, FPT, Instances, Logs
+const tabs = ['Info', 'Components', 'Photos', 'Attachments', 'Checklists', 'FPT', 'Instances', 'Logs'] as const
 const currentTab = ref<typeof tabs[number]>('Info')
 const tabIndex = computed(() => Math.max(0, tabs.indexOf(currentTab.value)))
 const tabWidth = computed(() => 100 / tabs.length)

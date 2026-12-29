@@ -17,6 +17,7 @@ const TaskTemplate = require('../models/taskTemplate');
 const sanitizeHtml = require('sanitize-html');
 const { buildSafeRegex } = require('../utils/search')
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock')
+const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog')
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const importLimiter = rateLimit({ windowMs: 60_000, max: 10, keyPrefix: 'tasks-import' })
@@ -747,6 +748,7 @@ function subtreeWbsPrefix(wbs) {
 router.post('/', auth, requireFeature('tasks'), async (req, res) => {
   try {
     const payload = (req.body && typeof req.body === 'object') ? { ...req.body } : {}
+    delete payload.logs // written by the server
     const projectId = payload.projectId
     if (!projectId) return res.status(400).send({ error: 'projectId is required' })
     if (!isObjectId(projectId)) return res.status(400).send({ error: 'Invalid projectId' })
@@ -786,6 +788,7 @@ router.post('/', auth, requireFeature('tasks'), async (req, res) => {
       }
     } catch (e) { /* ignore project linkage errors */ }
 
+    await logCreated('tasks', task, req.user)
     res.status(201).send(task);
   } catch (error) {
     res.status(400).send({ error: error && error.message ? error.message : error });
@@ -831,6 +834,9 @@ router.post('/import', auth, requireNotDisabled('uploads'), requireFeature('task
     } else {
       created = await importMsProjectXml({ projectId, xml: raw })
     }
+    await logMany('tasks', created.map((t) => t._id), projectId, req.user, {
+      action: 'import', message: 'Task saved from an imported file', projectMessage: `Tasks imported: ${created.length}`,
+    });
     res.status(201).json({ imported: created.length, tasks: created.map(t => ({ _id: t._id, taskId: t.taskId, name: t.name })) });
   } catch (err) {
     const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production'
@@ -895,6 +901,9 @@ router.post('/import-template', auth, requireFeature('tasks'), async (req, res) 
 	      if (!xml.trim()) return res.status(400).json({ error: 'Template XML is empty' });
 	      created = await importMsProjectXml({ projectId, xml });
 	    }
+    await logMany('tasks', created.map((t) => t._id), projectId, req.user, {
+      action: 'import', message: 'Task saved from a task template', projectMessage: `Tasks imported: ${created.length}`,
+    });
 	    res.status(201).json({ imported: created.length, tasks: created.map(t => ({ _id: t._id, taskId: t.taskId, name: t.name })) });
 	  } catch (err) {
 	    const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production'
@@ -952,6 +961,9 @@ router.get('/:id', auth, loadTaskProjectId, requireFeature('tasks'), requirePerm
 	  }
 	});
 
+// What happened to a task
+router.get('/:id/logs', auth, requireObjectIdParam('id'), loadTaskProjectId, requireFeature('tasks'), requirePermission('tasks.read', { projectParam: 'projectId' }), readLogs('tasks'));
+
 // Update a task and all of its descendants (by WBS subtree)
 router.patch('/subtree/:id', auth, requireObjectIdParam('id'), loadTaskProjectId, requireFeature('tasks'), async (req, res) => {
   try {
@@ -988,6 +1000,12 @@ router.patch('/subtree/:id', auth, requireObjectIdParam('id'), loadTaskProjectId
     const result = await Task.updateMany({ _id: { $in: ids } }, update, { runValidators: true });
     const modified = (result && (result.modifiedCount || result.nModified)) || 0;
 
+    const set = [status !== undefined && `status ${status}`, percentComplete !== undefined && `${percentComplete}% complete`].filter(Boolean).join(', ')
+    await logMany('tasks', ids, task.projectId, req.user, {
+      action: 'update',
+      message: `Task updated with its group: ${set}`,
+      projectMessage: `Task group updated: ${task.name} (${set}, tasks: ${ids.length})`,
+    })
     res.status(200).json({ modifiedCount: modified, ids });
   } catch (error) {
     res.status(400).send({ error: error && error.message ? error.message : error });
@@ -1031,6 +1049,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadTaskProjectId, requir
     );
     if (result.notFound) return res.status(404).send({ error: 'Task not found' });
     if (result.conflict) return sendConflict(res, result.current);
+    await logUpdated('tasks', task, result.updated, req.user)
     res.status(200).send(result.updated);
   } catch (error) {
     res.status(400).send({ error: error && error.message ? error.message : error });
@@ -1072,6 +1091,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), loadTaskProjectId, requi
       }
     } catch (_) { }
 
+    await logDeleted('tasks', task, req.user, { kept: !hard })
 	    res.status(200).send(task);
 	  } catch (error) {
 	    return sendServerError(res, error, 'Failed to delete task')
@@ -1127,6 +1147,11 @@ router.delete('/subtree/:id', auth, requireObjectIdParam('id'), loadTaskProjectI
       }
     } catch (e) { /* ignore */ }
 
+    await logMany('tasks', ids, task.projectId, req.user, {
+      action: 'delete',
+      message: hard ? null : 'Task deleted with its group',
+      projectMessage: `Task deleted: ${task.name}${ids.length > 1 ? ` (with the tasks under it: ${ids.length - 1})` : ''}`,
+    })
 	    res.status(200).json({ modifiedCount: modified, ids });
 	  } catch (error) {
 	    return sendServerError(res, error, 'Failed to delete tasks')

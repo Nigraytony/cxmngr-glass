@@ -16,6 +16,7 @@ const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { cascadeTemplate } = require('../utils/cascadeDelete');
 const { listPresets, getPreset, buildTemplateDoc } = require('../utils/templatePresets');
 const { buildInstanceUpdate } = require('../utils/templatePush');
+const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog')
 const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
@@ -185,6 +186,7 @@ router.post(
 
     const rec = new Template(payload);
     await rec.save();
+    await logCreated('templates', rec, req.user)
     res.status(201).send(rec);
   } catch (error) {
     console.error('[templates] create error', error && (error.stack || error.message || error))
@@ -231,6 +233,7 @@ router.post(
         if (!preset) continue
         if (existingTags.has(preset.tag)) { skipped.push({ key, tag: preset.tag, reason: 'exists' }); continue }
         const rec = await Template.create(buildTemplateDoc(projectId, key))
+        await logCreated('templates', rec, req.user)
         created.push({ id: String(rec._id), key, tag: rec.tag, title: rec.title })
       }
       return res.status(201).send({ created, skipped, createdCount: created.length, skippedCount: skipped.length })
@@ -731,6 +734,9 @@ router.get('/:id', auth, requireObjectIdParam('id'), lookupTemplateProject, requ
   }
 });
 
+// What happened to a template
+router.get('/:id/logs', auth, requireObjectIdParam('id'), lookupTemplateProject, requirePermission('templates.read', { projectParam: 'projectId' }), requireFeature('templates'), readLogs('templates'))
+
 // Update
 router.patch('/:id', auth, requireObjectIdParam('id'), lookupTemplateProject, requirePermission('templates.update', { projectParam: 'projectId' }), requireActiveProject, requireFeature('templates'), async (req, res) => {
   try {
@@ -751,8 +757,10 @@ router.patch('/:id', auth, requireObjectIdParam('id'), lookupTemplateProject, re
       incoming.metadata = sanitizeHtml(String(incoming.metadata), { allowedTags: [], allowedAttributes: {} }).trim()
     }
 
+    const before = await Template.findById(req.params.id)
     const rec = await Template.findByIdAndUpdate(req.params.id, incoming, { new: true, runValidators: true });
     if (!rec) return res.status(404).send();
+    await logUpdated('templates', before, rec, req.user)
     res.status(200).send(toPlainTemplate(rec));
   } catch (error) {
     console.error('[templates] update error', error && (error.stack || error.message || error))
@@ -827,6 +835,13 @@ router.post(
         updated.push(String(equipment._id))
       }
 
+      const templateName = template.tag || template.title
+      await logMany('equipment', updated, template.projectId, req.user, {
+        action: 'update',
+        message: `Changes from template ${templateName} applied`,
+        projectMessage: `Template ${templateName} applied to equipment: ${updated.length}`,
+      })
+
       const skipped = ids.filter((id) => !updated.includes(id))
       res.status(200).send({ pushed: updated.length, updated, skipped })
     } catch (error) {
@@ -856,6 +871,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), lookupTemplateProject, r
     } catch (cascadeErr) {
       console.warn('[templates.delete] cascade failed', cascadeErr && cascadeErr.message ? cascadeErr.message : cascadeErr);
     }
+    await logDeleted('templates', rec, req.user)
     res.status(200).send(toPlainTemplate(rec));
   } catch (error) {
     console.error('[templates] delete error', error && (error.stack || error.message || error))

@@ -33,6 +33,9 @@ const content = require('./agentContent')
 const { mergeAttributeKeys } = require('./templatePush')
 const { sanitizeActivityHtml } = require('./richHtml')
 const { visibleActivities } = require('./activityDrafts')
+const { logCreated, logUpdated, logDeleted } = require('./recordLog')
+
+const BY_AGENT = { agent: true }
 
 function isObjectId(v) {
   return /^[a-f\d]{24}$/i.test(String(v || ''))
@@ -931,6 +934,7 @@ async function editContent(input, { projectId, access }, apply) {
     if (problem) return { success: false, error: problem }
   }
   const updated = await t.Model.findOneAndUpdate({ _id: input.id, projectId }, { $set: out.set }, { new: true }).lean()
+  if (updated) await logUpdated(t.kind === 'equipment' ? 'equipment' : 'templates', doc, updated, access && access.user, BY_AGENT)
   return {
     success: true,
     recordType: t.kind,
@@ -1077,6 +1081,7 @@ async function countRecords(projectId, access) {
 // (agentPermissions) first. Seeds and tests may call it directly.
 async function executeTool(toolName, toolInput, context) {
   const { projectId } = context
+  const by = context.access && context.access.user
   if (!projectId) return { success: false, error: 'No project context available' }
 
   const input = toolInput || {}
@@ -1111,6 +1116,7 @@ async function executeTool(toolName, toolInput, context) {
         })
         task.$locals.undated = !dates.start
         await task.save()
+        await logCreated('tasks', task, by, BY_AGENT)
         return { success: true, record: task.toObject() }
       }
       case 'update_task': {
@@ -1124,6 +1130,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.wbs) fields.wbs = str(input.wbs, 20)
         Object.assign(fields, readTaskDates(input))
         const updated = await Task.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('tasks', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'delete_task': {
@@ -1131,6 +1138,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await Task.findOne({ _id: input.id, projectId }).lean()
         if (!existing) return { success: false, error: 'Task not found in this project' }
         await Task.findByIdAndDelete(input.id)
+        await logDeleted('tasks', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.name, id: input.id }
       }
 
@@ -1166,6 +1174,7 @@ async function executeTool(toolName, toolInput, context) {
         const html = resolveDescriptionHtml(input)
         if (html !== undefined) doc.descriptionHtml = html
         const item = await Activity.create(doc)
+        await logCreated('activities', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'update_activity': {
@@ -1181,6 +1190,7 @@ async function executeTool(toolName, toolInput, context) {
         const html = resolveDescriptionHtml(input)
         if (html !== undefined) fields.descriptionHtml = html
         const updated = await Activity.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('activities', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'delete_activity': {
@@ -1188,6 +1198,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await Activity.findOne({ _id: input.id, projectId, ...activitiesSeenBy(context.access) }).lean()
         if (!existing) return { success: false, error: 'Activity not found in this project' }
         await Activity.findByIdAndDelete(input.id)
+        await logDeleted('activities', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.name, id: input.id }
       }
 
@@ -1237,6 +1248,7 @@ async function executeTool(toolName, toolInput, context) {
         const initialAttrs = mergeAttributes([], input.attributes)
         if (initialAttrs) doc.attributes = initialAttrs
         const item = await Equipment.create(doc)
+        await logCreated('equipment', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'update_equipment': {
@@ -1257,6 +1269,7 @@ async function executeTool(toolName, toolInput, context) {
         const mergedAttrs = mergeAttributes(existing.attributes, input.attributes)
         if (mergedAttrs) fields.attributes = mergedAttrs
         const updated = await Equipment.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('equipment', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'create_equipment_from_template': {
@@ -1280,6 +1293,7 @@ async function executeTool(toolName, toolInput, context) {
           const doc = buildEquipmentFromTemplate(template, projectId, it)
           // eslint-disable-next-line no-await-in-loop
           const eq = await Equipment.create(doc)
+          await logCreated('equipment', eq, by, BY_AGENT) // eslint-disable-line no-await-in-loop
           taken.set(tag.toLowerCase(), eq)
           created.push({ _id: eq._id, tag: eq.tag, title: eq.title })
         }
@@ -1306,7 +1320,8 @@ async function executeTool(toolName, toolInput, context) {
           const { set, added } = additiveTemplateMerge(template, eq)
           if (input.linkTemplate !== false) set.template = template._id
           // eslint-disable-next-line no-await-in-loop
-          await Equipment.updateOne({ _id: eq._id, projectId }, { $set: set })
+          const updated = await Equipment.findOneAndUpdate({ _id: eq._id, projectId }, { $set: set }, { new: true }).lean()
+          if (updated) await logUpdated('equipment', eq, updated, by, BY_AGENT) // eslint-disable-line no-await-in-loop
           results.push({ _id: eq._id, tag: eq.tag, added })
         }
         const missing = ids.filter((id) => !equipment.some((e) => String(e._id) === String(id)))
@@ -1326,6 +1341,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await Equipment.findOne({ _id: input.id, projectId }).lean()
         if (!existing) return { success: false, error: 'Equipment not found in this project' }
         await Equipment.findByIdAndDelete(input.id)
+        await logDeleted('equipment', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.title || existing.tag, id: input.id }
       }
 
@@ -1356,6 +1372,7 @@ async function executeTool(toolName, toolInput, context) {
           dueDate: input.dueDate ? str(input.dueDate, 30) : '',
           status: 'Open',
         })
+        await logCreated('issues', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'update_issue': {
@@ -1370,6 +1387,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.assignedTo !== undefined) fields.assignedTo = str(input.assignedTo, 100)
         if (input.resolution !== undefined) fields.resolution = str(input.resolution, 5000)
         const updated = await Issue.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('issues', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'delete_issue': {
@@ -1377,6 +1395,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await Issue.findOne({ _id: input.id, projectId }).lean()
         if (!existing) return { success: false, error: 'Issue not found in this project' }
         await Issue.findByIdAndDelete(input.id)
+        await logDeleted('issues', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.title, id: input.id }
       }
 
@@ -1404,6 +1423,7 @@ async function executeTool(toolName, toolInput, context) {
           type: input.type ? str(input.type, 100) : undefined,
           parentSpace: (input.parentSpace && isObjectId(input.parentSpace)) ? input.parentSpace : null,
         })
+        await logCreated('spaces', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'update_space': {
@@ -1415,6 +1435,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.tag !== undefined) fields.tag = str(input.tag, 80)
         if (input.type !== undefined) fields.type = str(input.type, 100)
         const updated = await Space.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('spaces', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'delete_space': {
@@ -1422,6 +1443,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await Space.findOne({ _id: input.id, project: projectId }).lean()
         if (!existing) return { success: false, error: 'Space not found in this project' }
         await Space.findByIdAndDelete(input.id)
+        await logDeleted('spaces', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.title, id: input.id }
       }
 
@@ -1451,6 +1473,7 @@ async function executeTool(toolName, toolInput, context) {
           system: input.system ? str(input.system, 120) : undefined,
         })
         const item = await Template.create(doc)
+        await logCreated('templates', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'get_template': {
@@ -1482,6 +1505,7 @@ async function executeTool(toolName, toolInput, context) {
           checklists: Array.isArray(input.checklists) ? input.checklists : [],
           functionalTests: normalizeFunctionalTests(input.functionalTests),
         })
+        await logCreated('templates', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'update_template': {
@@ -1495,6 +1519,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.system !== undefined) fields.system = str(input.system, 120)
         if (input.description !== undefined) fields.description = str(input.description, 2000)
         const updated = await Template.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('templates', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'delete_template': {
@@ -1502,6 +1527,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await Template.findOne({ _id: input.id, projectId }).lean()
         if (!existing) return { success: false, error: 'Template not found in this project' }
         await Template.findByIdAndDelete(input.id)
+        await logDeleted('templates', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.title || existing.tag, id: input.id }
       }
 
@@ -1525,6 +1551,7 @@ async function executeTool(toolName, toolInput, context) {
           type: input.type ? str(input.type, 120) : undefined,
           description: str(input.description, 2000),
         })
+        await logCreated('systems', item, by, BY_AGENT)
         return { success: true, record: item.toObject() }
       }
       case 'update_system': {
@@ -1537,6 +1564,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.type !== undefined) fields.type = str(input.type, 120)
         if (input.description !== undefined) fields.description = str(input.description, 2000)
         const updated = await System.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
+        await logUpdated('systems', existing, updated, by, BY_AGENT)
         return { success: true, record: updated }
       }
       case 'delete_system': {
@@ -1544,6 +1572,7 @@ async function executeTool(toolName, toolInput, context) {
         const existing = await System.findOne({ _id: input.id, projectId }).lean()
         if (!existing) return { success: false, error: 'System not found in this project' }
         await System.findByIdAndDelete(input.id)
+        await logDeleted('systems', existing, by, BY_AGENT)
         return { success: true, deleted: true, name: existing.name, id: input.id }
       }
 

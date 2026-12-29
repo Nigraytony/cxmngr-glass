@@ -2279,7 +2279,7 @@
             v-if="!logs.length"
             class="text-white/60"
           >
-            No logs yet.
+            {{ logsFailed ? 'Could not load the logs. Check your connection and refresh.' : 'No logs yet.' }}
           </div>
           <ul
             v-else
@@ -2307,6 +2307,10 @@
                 </div>
               </div>
               <div class="mt-1 text-sm truncate">
+                <span
+                  v-if="e.message"
+                  class="text-white/80"
+                >{{ e.message }}{{ e.details && e.details.changed ? ` — ${e.details.changed}` : '' }} </span>
                 <span
                   v-if="e.scope && e.scope.equipmentTag"
                   class="text-white/80"
@@ -2607,6 +2611,7 @@ const endDateText = ref('')
 const logsPerPage = ref(10)
 const logsPage = ref(1)
 const logsTotal = ref(0)
+const logsFailed = ref(false)
 const formErrors = ref<Record<string, any>>({})
 const ui = useUiStore()
 const offlineStore = useOfflineStore()
@@ -4158,6 +4163,7 @@ async function loadLogs() {
     const res = await projectStore.fetchProjectLogs(String(pid), opts)
     logs.value = Array.isArray(res.items) ? res.items : []
     logsTotal.value = Number(res.total || 0)
+    logsFailed.value = Boolean(res.failed)
   } catch (err) {
     // noop
   }
@@ -4177,11 +4183,12 @@ function loadNextPage() {
 }
 
 function exportCsv() {
-  const headers = ['ts','by','type','equipmentTag','equipmentId','sectionNumber','sectionTitle','questionNumber','questionText']
+  const headers = ['ts','by','type','message','equipmentTag','equipmentId','sectionNumber','sectionTitle','questionNumber','questionText']
   const rows = filteredLogs.value.map((e) => [
     e.ts || '',
     e.by || '',
     e.type || '',
+    e.message || '',
     (e.scope && e.scope.equipmentTag) || '',
     (e.scope && e.scope.equipmentId) || '',
     (e.section && (e.section.number ?? '')) || '',

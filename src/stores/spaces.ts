@@ -126,11 +126,6 @@ export const useSpacesStore = defineStore('spaces', () => {
     const { data } = await http.post(`${API_BASE}`, payload)
     const saved = { ...data, id: data._id }
     items.value.push(saved)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('spaces', String(saved.id || (saved as any)._id), { type: 'create', message: `Space created: ${saved.title || saved.tag || ''}`, details: saved })
-    } catch (e) { /* non-blocking */ }
     return saved
   }
 
@@ -147,22 +142,12 @@ export const useSpacesStore = defineStore('spaces', () => {
     const { data } = await http.patch(`${API_BASE}/${id}`, payload)
     const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
     if (idx !== -1) items.value[idx] = { ...data, id: data._id }
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('spaces', String(id), { type: 'update', message: `Space updated: ${data?.title || id}`, details: space })
-    } catch (e) { /* non-blocking */ }
     return items.value[idx]
   }
 
   async function remove(id: string) {
     await http.delete(`${API_BASE}/${id}`)
     items.value = items.value.filter(s => (s.id || (s as any)._id) !== id)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('spaces', String(id), { type: 'delete', message: `Space deleted: ${id}` })
-    } catch (e) { /* non-blocking */ }
   }
 
   function buildTree() {

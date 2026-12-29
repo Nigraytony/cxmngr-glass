@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { equipmentRepository } from '../data/equipmentRepository'
-import { buildEquipmentLogDetails } from '../utils/equipmentLogDiff'
 
 export interface Equipment {
   id?: string
@@ -121,15 +120,6 @@ export const useEquipmentStore = defineStore('equipment', () => {
     const data = await equipmentRepository.create(payload)
     const saved = { ...data, id: data._id }
     items.value.push(saved)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('equipment', String(saved.id || (saved as any)._id), {
-        type: 'create',
-        message: `Equipment created: ${saved.title || saved.tag || ''}`,
-        details: buildEquipmentLogDetails(null, saved) || { created: true }
-      })
-    } catch (e) { /* non-blocking */ }
     return saved
   }
 
@@ -159,16 +149,6 @@ export const useEquipmentStore = defineStore('equipment', () => {
     const idx = items.value.findIndex(x => (x.id || (x as any)._id) === id)
     if (idx !== -1) items.value[idx] = saved
     else items.value.push(saved)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('equipment', String(saved.id || (saved as any)._id), {
-        type: 'update',
-        message: `Equipment updated: ${saved.title || saved.tag || ''}`,
-        details: buildEquipmentLogDetails(prev, saved) || { updated: true },
-        patchKeys: Object.keys(payload || {})
-      })
-    } catch (e) { /* non-blocking */ }
     return saved
   }
 
@@ -200,11 +180,6 @@ export const useEquipmentStore = defineStore('equipment', () => {
   async function remove(id: string) {
     await equipmentRepository.remove(id)
     items.value = items.value.filter(e => (e.id || (e as any)._id) !== id)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('equipment', String(id), { type: 'delete', message: `Equipment deleted: ${id}` })
-    } catch (e) { /* non-blocking */ }
   }
 
   // Duplicate an equipment item, ideally on the server. Falls back to client-side deep copy.

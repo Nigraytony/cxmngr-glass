@@ -23,6 +23,7 @@ const sanitizeHtml = require('sanitize-html');
 const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs } = require('../utils/recordLog')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
 router.param('id', (req, res, next, value) => {
@@ -190,6 +191,7 @@ router.post(
     });
 
     await space.save(); // Persist to database
+    await logCreated('spaces', space, req.user)
     res.status(201).send(space);
   } catch (error) {
     console.error('Error saving space:', error); // Log detailed error
@@ -539,10 +541,12 @@ router.patch('/:id', auth, requireObjectIdParam('id'), lookupSpaceProject, requi
       }
     }
 
+    const before = await Space.findById(req.params.id).select('-logs')
     const space = await Space.findByIdAndUpdate(req.params.id, incoming, { new: true, runValidators: true });
     if (!space) {
       return res.status(404).send();
     }
+    await logUpdated('spaces', before, space, req.user)
     res.status(200).send(space);
   } catch (error) {
     console.error('[spaces] update error', error && (error.stack || error.message || error))
@@ -564,6 +568,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), lookupSpaceProject, requ
     } catch (cascadeErr) {
       console.warn('[spaces.delete] cascade failed', cascadeErr && cascadeErr.message ? cascadeErr.message : cascadeErr);
     }
+    await logDeleted('spaces', space, req.user)
     res.status(200).send(space);
   } catch (error) {
     console.error('[spaces] delete error', error && (error.stack || error.message || error))
@@ -573,27 +578,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), lookupSpaceProject, requ
 
   // Space logs: append and read
   // GET /api/spaces/:id/logs?limit=200&type=section_created
-  router.get('/:id/logs', auth, requireObjectIdParam('id'), lookupSpaceProject, requireFeature('spaces'), requirePermission('spaces.read', { projectParam: 'project' }), async (req, res) => {
-    try {
-      const id = req.params.id
-      const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 200))
-      const type = req.query.type ? String(req.query.type) : null
-      const space = await Space.findById(id).select('logs').lean()
-      if (!space) return res.status(404).send({ error: 'Space not found' })
-      let logs = Array.isArray(space.logs) ? space.logs.slice() : []
-      if (type) logs = logs.filter((e) => e && e.type === type)
-      logs.sort((a, b) => {
-        const ta = a && a.ts ? new Date(a.ts).getTime() : 0
-        const tb = b && b.ts ? new Date(b.ts).getTime() : 0
-        return tb - ta
-      })
-      logs = logs.slice(0, limit)
-      return res.status(200).send(logs)
-    } catch (err) {
-      console.error('get space logs error', err)
-      return res.status(500).send({ error: 'Failed to load logs' })
-    }
-  })
+  router.get('/:id/logs', auth, requireObjectIdParam('id'), lookupSpaceProject, requireFeature('spaces'), requirePermission('spaces.read', { projectParam: 'project' }), readLogs('spaces'))
 
   // POST /api/spaces/:id/logs -> append one log event
   router.post('/:id/logs', auth, requireObjectIdParam('id'), lookupSpaceProject, requireFeature('spaces'), async (req, res) => {
@@ -604,6 +589,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), lookupSpaceProject, requ
       const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
       const event = normalizeLogEvent(req.body, { byFallback })
       if (!event) return res.status(400).send({ error: 'type is required' })
+      if (isServerEntry(event)) return res.status(201).send({ ok: true })
       const updated = await Space.findByIdAndUpdate(
         id,
         { $push: { logs: { $each: [event], $slice: -5000 } }, $set: { updatedAt: new Date() } },

@@ -102,11 +102,6 @@ export const useSystemsStore = defineStore('systems', () => {
     const { data } = await http.post(`${API_BASE}`, body)
     const saved = { ...data, id: data._id }
     items.value.push(saved)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('systems', String(saved.id || (saved as any)._id), { type: 'create', message: `System created: ${saved.name || saved.tag || ''}`, details: saved })
-    } catch (e) { /* non-blocking */ }
     return saved
   }
 
@@ -133,11 +128,6 @@ export const useSystemsStore = defineStore('systems', () => {
     if (idx !== -1) items.value[idx] = saved
     else items.value.push(saved)
 
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('systems', String(saved.id || (saved as any)._id), { type: 'update', message: `System updated: ${saved.name || saved.tag || ''}`, details: payload, patchKeys: Object.keys(body || {}) })
-    } catch (e) { /* non-blocking */ }
 
     return saved
   }
@@ -152,22 +142,12 @@ export const useSystemsStore = defineStore('systems', () => {
     const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
     if (idx !== -1) items.value[idx] = saved
     else items.value.push(saved)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('systems', String(saved.id || (saved as any)._id), { type: 'update', message: `System updated: ${saved.name || saved.tag || ''}`, details: payload, patchKeys: Object.keys(body || {}) })
-    } catch (e) { /* non-blocking */ }
     return saved
   }
 
   async function remove(id: string) {
     await http.delete(`${API_BASE}/${id}`)
     items.value = items.value.filter(s => (s.id || (s as any)._id) !== id)
-    try {
-      const { useLogsStore } = await import('./logs')
-      const logs = useLogsStore()
-      await logs.appendLog('systems', String(id), { type: 'delete', message: `System deleted: ${id}` })
-    } catch (e) { /* non-blocking */ }
   }
 
   async function bulkUpsert(projectId: string, systems: Array<{

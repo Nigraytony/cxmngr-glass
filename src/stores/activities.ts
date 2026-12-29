@@ -73,70 +73,6 @@ export const useActivitiesStore = defineStore('activities', () => {
     return false
   }
 
-  function truncateString(s: string, max = 220) {
-    if (s.length <= max) return s
-    return `${s.slice(0, max)}…`
-  }
-
-  function isPlainObject(v: any) {
-    if (!v || typeof v !== 'object') return false
-    const proto = Object.getPrototypeOf(v)
-    return proto === Object.prototype || proto === null
-  }
-
-  function summarizeForLog(value: any, depth = 0): any {
-    if (value === null || value === undefined) return value
-    const t = typeof value
-    if (t === 'string') return truncateString(value)
-    if (t === 'number' || t === 'boolean') return value
-    if (value instanceof Date) return value.toISOString()
-    if (Array.isArray(value)) {
-      return {
-        _type: 'array',
-        length: value.length,
-        sample: depth >= 1 ? undefined : value.slice(0, 3).map((v) => summarizeForLog(v, depth + 1))
-      }
-    }
-    if (isPlainObject(value)) {
-      const keys = Object.keys(value)
-      // Avoid huge nested objects: only show keys + a small sample of primitive-ish values at top level.
-      const preview: Record<string, any> = {}
-      for (const k of keys.slice(0, 8)) {
-        const v = (value as any)[k]
-        const vt = typeof v
-        if (v == null || vt === 'string' || vt === 'number' || vt === 'boolean') preview[k] = summarizeForLog(v, depth + 1)
-      }
-      return {
-        _type: 'object',
-        keys: keys.slice(0, 20),
-        ...(Object.keys(preview).length ? { preview } : {})
-      }
-    }
-    // Fallback for things like File, Map, etc.
-    try {
-      return truncateString(JSON.stringify(value))
-    } catch (e) {
-      return String(value)
-    }
-  }
-
-  function buildDiffForLog(prev: any, patch: Record<string, any>) {
-    const changes: Record<string, { from: any; to: any }> = {}
-    const skipKeys = new Set(['photos', 'attachments', 'comments', 'logs'])
-    if (!patch || typeof patch !== 'object') return { changes, changedKeys: [] as string[] }
-    for (const [key, nextVal] of Object.entries(patch)) {
-      if (skipKeys.has(key)) continue
-      if (typeof nextVal === 'undefined') continue
-      const prevVal = prev ? (prev as any)[key] : undefined
-      // If the patch doesn't change the value, skip it.
-      try {
-        if (JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue
-      } catch (e) { /* ignore equality errors */ }
-      changes[key] = { from: summarizeForLog(prevVal), to: summarizeForLog(nextVal) }
-    }
-    return { changes, changedKeys: Object.keys(changes) }
-  }
-
   async function fetchActivities(projectId?: string) {
     loading.value = true
     error.value = null
@@ -213,22 +149,6 @@ export const useActivitiesStore = defineStore('activities', () => {
       const created = normalize(data)
       activities.value.unshift(created)
       current.value = created
-      try {
-        const { useLogsStore } = await import('./logs')
-        const logs = useLogsStore()
-        await logs.appendLog('activities', String(created.id || created._id), {
-          type: 'create',
-          message: `Activity created: ${created.name || ''}`,
-          details: { created: { id: created.id || created._id, name: created.name, type: created.type, projectId: created.projectId }, initial: summarizeForLog(payload) }
-        })
-      } catch (e) { /* non-blocking */ }
-      try {
-        const projectStore = useProjectStore()
-        const pid = String(created.projectId || (created as any).project || '')
-        if (pid) {
-          await projectStore.appendProjectLog(pid, { type: 'activity.create', message: `Activity created: ${created.name || ''}`, details: { id: created.id || created._id, name: created.name } })
-        }
-      } catch (e) { /* non-blocking */ }
       return created
     } catch (e: any) {
       error.value = e.message || 'Failed to create activity'
@@ -265,28 +185,6 @@ export const useActivitiesStore = defineStore('activities', () => {
       current.value = updated
       const idx = activities.value.findIndex(a => (a.id || a._id) === (updated.id || updated._id))
       if (idx !== -1) activities.value.splice(idx, 1, updated)
-      try {
-        const { useLogsStore } = await import('./logs')
-        const logs = useLogsStore()
-        const diff = buildDiffForLog(prev, payload as any)
-        await logs.appendLog('activities', String(updated.id || updated._id), {
-          type: 'update',
-          message: `Activity updated: ${updated.name || ''}`,
-          details: { changedKeys: diff.changedKeys, changes: diff.changes }
-        })
-      } catch (e) { /* non-blocking */ }
-      try {
-        const projectStore = useProjectStore()
-        const pid = String(updated.projectId || (updated as any).project || '')
-        if (pid) {
-          const diff = buildDiffForLog(prev, payload as any)
-          await projectStore.appendProjectLog(pid, {
-            type: 'activity.update',
-            message: `Activity updated: ${updated.name || ''}`,
-            details: { id: updated.id || updated._id, changedKeys: diff.changedKeys, changes: diff.changes }
-          })
-        }
-      } catch (e) { /* non-blocking */ }
       return updated
     } catch (e: any) {
       error.value = e.message || 'Failed to update activity'
@@ -329,35 +227,13 @@ export const useActivitiesStore = defineStore('activities', () => {
     error.value = null
     try {
       if (!id) throw new Error('Missing activity id')
-      // try to find existing record to capture projectId/name for logging
       const existing = activities.value.find(a => String(a.id || a._id) === String(id)) || current.value
-      let pid = existing ? String(existing.projectId || (existing as any).project || '') : ''
-      const name = existing ? (existing.name || '') : ''
+      const pid = existing ? String(existing.projectId || (existing as any).project || '') : ''
       await activitiesRepository.remove(id, pid || undefined)
       activities.value = activities.value.filter(a => String(a.id || a._id) !== String(id))
       if (current.value && String(current.value.id || current.value?._id) === String(id)) current.value = null
 
-      // resource-specific logs
-      try {
-        const { useLogsStore } = await import('./logs')
-        const logs = useLogsStore()
-        await logs.appendLog('activities', String(id), { type: 'delete', message: `Activity deleted: ${name || id}`, details: { id } })
-      } catch (e) { /* non-blocking */ }
 
-      // project-level logs
-      try {
-        if (!pid) {
-          // best-effort: try to fetch the activity to get projectId
-          try {
-            const data = await activitiesRepository.get(id)
-            pid = String((data && (data.projectId || data.project)) || '')
-          } catch (_) { /* ignore */ }
-        }
-        if (pid) {
-          const projectStore = useProjectStore()
-          await projectStore.appendProjectLog(pid, { type: 'activity.delete', message: `Activity deleted: ${name || id}`, details: { id } })
-        }
-      } catch (e) { /* non-blocking */ }
 
       return true
     } catch (e: any) {

@@ -15,6 +15,7 @@ const { requireBodyField, requireObjectIdBody, requireObjectIdParam, isObjectId 
 const { checklistProgress } = require('../utils/checklistProgress');
 const { cascadeSystem } = require('../utils/cascadeDelete');
 const { deleteEntityMedia } = require('../utils/entityMedia');
+const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog');
 
 function asStr(v, { maxLen = 2000 } = {}) {
   if (v === undefined || v === null) return '';
@@ -276,6 +277,17 @@ router.get(
   }
 );
 
+// What happened to a system
+router.get(
+  '/:id/logs',
+  auth,
+  requireObjectIdParam('id'),
+  loadSystemProjectId,
+  requireFeature('systems'),
+  requirePermission('systems.read', { projectParam: 'projectId' }),
+  readLogs('systems')
+);
+
 // Create
 router.post(
   '/',
@@ -326,6 +338,7 @@ router.post(
 
       const sys = new System(payload);
       await sys.save();
+      await logCreated('systems', sys, req.user);
       return res.status(201).json(sys);
     } catch (err) {
       console.error('[systems] create error', err && (err.stack || err.message || err));
@@ -447,6 +460,7 @@ router.patch(
         return res.status(400).json({ error: 'parentSystem cannot be self' });
       }
 
+      const before = await System.findById(id).lean();
       const updated = await System.findByIdAndUpdate(
         id,
         { $set: incoming },
@@ -454,6 +468,7 @@ router.patch(
       ).lean();
 
       if (!updated) return res.status(404).json({ error: 'System not found' });
+      await logUpdated('systems', before, updated, req.user);
       return res.status(200).json(updated);
     } catch (err) {
       console.error('[systems] update error', err && (err.stack || err.message || err));
@@ -483,6 +498,7 @@ router.delete(
         console.warn('[systems.delete] cascade failed', cascadeErr && cascadeErr.message ? cascadeErr.message : cascadeErr);
       }
       await deleteEntityMedia(deleted.projectId, 'System', deleted._id);
+      await logDeleted('systems', deleted, req.user);
       return res.status(200).json({ ok: true });
     } catch (err) {
       console.error('[systems] delete error', err && (err.stack || err.message || err));
@@ -564,6 +580,10 @@ router.post(
       if (parentOps.length) {
         parentResult = await System.bulkWrite(parentOps, { ordered: false });
       }
+      const ids = [...new Set(systems.map((s) => byTag.get(s.tag.toLowerCase())).filter(Boolean))];
+      await logMany('systems', ids, projectId, req.user, {
+        action: 'import', message: 'System saved from an imported file', projectMessage: `Systems imported: ${ids.length}`,
+      });
 
       return res.status(200).json({
         ok: true,

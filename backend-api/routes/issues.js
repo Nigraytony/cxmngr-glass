@@ -24,6 +24,7 @@ const path = require('path');
 const sanitizeHtml = require('sanitize-html');
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs } = require('../utils/recordLog')
 const { commentsOnly, saveAccess, planComments, addComments } = require('../utils/comments')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
@@ -316,6 +317,7 @@ router.post(
     // Add issue to the corresponding project issues array
     updatedProject.issues.push(issue._id);
     await updatedProject.save();
+    await logCreated('issues', issue, req.user)
 
     res.status(201).send(issue);
   } catch (error) {
@@ -699,25 +701,7 @@ router.get('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, require
 });
 
 // Issue logs: read by issue id
-router.get('/:id/logs', auth, requireObjectIdParam('id'), loadIssueProjectId, requireFeature('issues'), requirePermission('issues.read', { projectParam: 'projectId' }), async (req, res) => {
-  try {
-    const issue = await Issue.findById(req.params.id).select('logs').lean()
-    if (!issue) return res.status(404).send({ error: 'Issue not found' })
-    const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 200))
-    const type = req.query.type ? String(req.query.type) : null
-    let logs = Array.isArray(issue.logs) ? issue.logs.slice() : []
-    if (type) logs = logs.filter((e) => e && e.type === type)
-    logs.sort((a, b) => {
-      const ta = a && a.ts ? new Date(a.ts).getTime() : 0
-      const tb = b && b.ts ? new Date(b.ts).getTime() : 0
-      return tb - ta
-    })
-    logs = logs.slice(0, limit)
-    return res.status(200).send(logs)
-  } catch (error) {
-    return sendServerError(res, error, 'Failed to load issue logs')
-  }
-})
+router.get('/:id/logs', auth, requireObjectIdParam('id'), loadIssueProjectId, requireFeature('issues'), requirePermission('issues.read', { projectParam: 'projectId' }), readLogs('issues'))
 
 // Upload photos for an issue (multipart/form-data)
 router.post('/:id/photos', auth, requireNotDisabled('uploads'), requireObjectIdParam('id'), loadIssueProjectId, requireFeature('issues'), uploadLimiter, upload.array('photos', 16), async (req, res) => {
@@ -886,7 +870,9 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, requi
       if (incoming.comments !== undefined) {
         const plan = planComments(issue.comments, incoming.comments, req.user, { canRemoveAny: canEdit })
         if (commentsOnly(incoming) && plan.added.length && !plan.altered) {
-          return res.status(200).send(await addComments(Issue, issue._id, plan.added))
+          const commented = await addComments(Issue, issue._id, plan.added)
+          await logUpdated('issues', issue, commented, req.user)
+          return res.status(200).send(commented)
         }
         // Judge other changes against the version the client saw.
         if (expectedVersion !== null && expectedVersion !== issue.__v) return sendConflict(res, issue)
@@ -900,6 +886,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, requi
       );
       if (result.notFound) return res.status(404).send();
       if (result.conflict) return sendConflict(res, result.current);
+      await logUpdated('issues', issue, result.updated, req.user)
       return res.status(200).send(result.updated);
     } catch (err) {
       if (err && err.status) return res.status(err.status).send({ error: err.message })
@@ -934,6 +921,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, requ
         project.issues.pull(issue._id);
         await project.save();
       }
+      await logDeleted('issues', issue, req.user)
       return res.status(200).send(issue);
     } catch (err) {
       console.error('[issues] delete inner error', err && (err.stack || err.message || err))
@@ -954,6 +942,7 @@ router.post('/:id/logs', auth, requireObjectIdParam('id'), loadIssueProjectId, r
     const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
     const event = normalizeLogEvent(req.body, { byFallback })
     if (!event) return res.status(400).send({ error: 'type is required' })
+    if (isServerEntry(event)) return res.status(201).send({ ok: true })
     // Cap total size to last 5000 entries
     const updated = await Issue.findByIdAndUpdate(
       id,

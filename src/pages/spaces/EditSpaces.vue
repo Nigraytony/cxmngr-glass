@@ -747,69 +747,12 @@
           </div>
         </div>
 
-        <!-- Logs Tab -->
-        <div
+        <RecordLogs
           v-else-if="currentTab === 'Logs'"
-          class="space-y-3"
-        >
-          <div class="flex items-center justify-between">
-            <div class="text-white/80">
-              Space logs
-            </div>
-            <div class="flex items-center gap-2">
-              <button
-                class="px-3 py-2 rounded-md bg-white/10 border border-white/20 hover:bg-white/15"
-                @click="loadLogs"
-              >
-                Refresh
-              </button>
-            </div>
-          </div>
-
-          <div
-            v-if="logsLoading"
-            class="rounded-xl p-4 bg-white/5 border border-white/10 text-white/70 flex items-center gap-3"
-            role="status"
-            aria-live="polite"
-          >
-            <Spinner class="w-5 h-5" />
-            <span class="text-sm uppercase tracking-wide">Loading logs…</span>
-          </div>
-          <div v-else>
-            <div
-              v-if="!logsList.length"
-              class="text-white/60"
-            >
-              No logs for this space.
-            </div>
-            <ul
-              v-else
-              class="space-y-2"
-            >
-              <li
-                v-for="(l, idx) in logsList"
-                :key="(l.ts || '') + String(idx)"
-                class="p-2 rounded bg-white/5 border border-white/10"
-              >
-                <div class="flex items-center justify-between gap-3">
-                  <div class="text-sm text-white/80">
-                    <span class="font-medium">{{ l.type }}</span>
-                    <span class="text-white/60"> — {{ l.message }}</span>
-                  </div>
-                  <div class="text-xs text-white/60">
-                    {{ formatDateTime(l.ts) }} • {{ l.by || 'System' }}
-                  </div>
-                </div>
-                <div
-                  v-if="l.details"
-                  class="mt-2 text-xs text-white/60 truncate"
-                >
-                  {{ JSON.stringify(l.details) }}
-                </div>
-              </li>
-            </ul>
-          </div>
-        </div>
+          resource="spaces"
+          :record-id="id"
+          title="Space logs"
+        />
       </div>
     </div>
   </section>
@@ -820,6 +763,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import Spinner from '../../components/Spinner.vue'
+import RecordLogs from '../../components/RecordLogs.vue'
 import AzureAttachmentsPanel from '../../components/attachments/AzureAttachmentsPanel.vue'
 import { useSpacesStore, type Space } from '../../stores/spaces'
 import { useProjectStore } from '../../stores/project'
@@ -867,27 +811,6 @@ onMounted(() => {
   window.addEventListener('resize', updateCompactTabs)
 })
 watch(currentTab, () => updateCompactTabs())
-
-// Logs for space
-const logsList = ref<any[]>([])
-const logsLoading = ref(false)
-async function loadLogs() {
-  const sid = id.value
-  if (!sid || sid === 'new') return
-  logsLoading.value = true
-  try {
-    const { useLogsStore } = await import('../../stores/logs')
-    const logs = useLogsStore()
-    const list = await logs.fetchLogs('spaces', sid)
-    logsList.value = Array.isArray(list) ? list : []
-  } catch (e) {
-    logsList.value = []
-  } finally {
-    logsLoading.value = false
-  }
-}
-
-watch(currentTab, (v) => { if (v === 'Logs') loadLogs() })
 
 const form = ref<Space>({ title: '', type: 'Room', project: '', tag: '', parentSpace: '', description: '', attachments: [], attributes: [], notes: '', tags: [], metaData: {} as any })
 const saving = ref(false)

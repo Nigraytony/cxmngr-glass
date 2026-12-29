@@ -124,11 +124,6 @@ export const useIssuesStore = defineStore('issues', () => {
       const data = await issuesRepository.create(payload)
       const ni = normalize(data)
       issues.value.unshift(ni)
-      try {
-        const { useLogsStore } = await import('./logs')
-        const logs = useLogsStore()
-        await logs.appendLog('issues', String(ni.id || (ni as any)._id), { type: 'create', message: `Issue created: ${ni.title || ''}`, details: ni })
-      } catch (e) { /* non-blocking */ }
       return ni
     } catch (err: any) {
       // Surface subscription/payment errors explicitly so the UI can show a CTA
@@ -168,33 +163,6 @@ export const useIssuesStore = defineStore('issues', () => {
       const updated = normalize(result.data)
       const idx = issues.value.findIndex(i => (i.id || i._id) === (updated.id || updated._id))
       if (idx !== -1) issues.value.splice(idx, 1, updated)
-      try {
-        const { useLogsStore } = await import('./logs')
-        const logs = useLogsStore()
-        // Structured {field, from, to} diffs (Issue report redesign Step 2)
-        // so the report's History section can say "Priority changed High →
-        // Critical" instead of dumping the payload. A save that changed
-        // nothing logs empty changes, which the history hides.
-        const summarize = (v: any): string => {
-          if (v == null) return ''
-          if (Array.isArray(v)) return `${v.length} item${v.length === 1 ? '' : 's'}`
-          if (typeof v === 'object') return '[data]'
-          const s = String(v).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-          return s.length > 60 ? s.slice(0, 57) + '…' : s
-        }
-        const SKIP = new Set(['projectId', 'expectedVersion', '__v', 'updatedAt', 'id', '_id'])
-        const changes = prev
-          ? Object.keys(payload as any)
-            .filter(k => !SKIP.has(k))
-            .filter(k => JSON.stringify((prev as any)[k] ?? null) !== JSON.stringify((payload as any)[k] ?? null))
-            .map(k => ({ field: k, from: summarize((prev as any)[k]), to: summarize((payload as any)[k]) }))
-          : null
-        await logs.appendLog('issues', String(updated.id || updated._id), {
-          type: 'update',
-          message: `Issue updated: ${updated.title || ''}`,
-          details: changes ? { changes } : payload,
-        })
-      } catch (e) { /* non-blocking */ }
       return updated
     } catch (err: any) {
       if (err?.response?.status === 402) {
@@ -218,11 +186,6 @@ export const useIssuesStore = defineStore('issues', () => {
       const data = await issuesRepository.remove(id)
       const removed = normalize(data)
       issues.value = issues.value.filter(i => (i.id || i._id) !== (removed.id || removed._id) && (i.id || i._id) !== id)
-      try {
-        const { useLogsStore } = await import('./logs')
-        const logs = useLogsStore()
-        await logs.appendLog('issues', String(id), { type: 'delete', message: `Issue deleted: ${id}` })
-      } catch (e) { /* non-blocking */ }
       return removed
     } catch (err: any) {
         if (err?.response?.status === 402) {
