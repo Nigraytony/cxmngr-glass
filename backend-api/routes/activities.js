@@ -25,7 +25,7 @@ const { applyClientId } = require('../utils/clientId')
 const { commentsOnly, saveAccess, planComments, addComments } = require('../utils/comments')
 const { resolveLinkedIssues } = require('../utils/linkedIssues')
 const { normalizeLogEvent } = require('../utils/logEvent')
-const { userMatchesTeamMember } = require('../utils/projectMembership')
+const { seesAllDrafts } = require('../utils/activityDrafts')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
 // Note: some routes use `:id` for project-scoped entities (activityId); those are ObjectIds.
@@ -49,22 +49,13 @@ function sendServerError(res, err, fallback) {
   return res.status(500).send({ error: safeErrorMessage(err, fallback) })
 }
 
-function isAdminLikeRole(role) {
-  const r = String(role || '').trim().toLowerCase()
-  return r === 'admin' || r === 'globaladmin' || r === 'superadmin'
-}
-
 async function isProjectAdminLike(req, projectId) {
   try {
-    if (isAdminLikeRole(req.user && req.user.role)) return true
+    if (seesAllDrafts(req.user)) return true
     const pid = String(projectId || '').trim()
     if (!pid || !mongoose.Types.ObjectId.isValid(pid)) return false
     const project = await Project.findById(pid).select('team').lean()
-    if (!project || !Array.isArray(project.team)) return false
-    const member = project.team.find((t) => userMatchesTeamMember(t, req.user))
-    if (!member) return false
-    const mr = String(member.role || '').trim().toLowerCase()
-    return mr === 'admin' || mr === 'cxa'
+    return seesAllDrafts(req.user, project)
   } catch (e) {
     return false
   }

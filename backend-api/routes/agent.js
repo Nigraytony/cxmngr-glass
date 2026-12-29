@@ -26,10 +26,10 @@ const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
 const { ProviderError, projectConnection } = require('../utils/ai')
 const Project = require('../models/project')
-const AssistantChatMessage = require('../models/assistantChatMessage')
+const { latestMessages } = require('../utils/agentChats')
 const AgentRun = require('../models/agentRun')
 const { stepsFromStorage } = require('../utils/agentSteps')
-const { RunError, startRun, stopRun, runForClient } = require('../utils/agentRuns')
+const { RunError, startRun, stopRun, findActiveRun, deleteChat, runForClient } = require('../utils/agentRuns')
 const { isProjectMember } = require('../utils/projectMembership')
 
 const MAX_PDF_FILES = 3
@@ -116,13 +116,15 @@ function asString(v) {
 // The caller must belong to the project in body/query.projectId.
 async function requireMember(req, res, next) {
   try {
-    const projectId = asString((req.body && req.body.projectId) || (req.query && req.query.projectId)).trim()
-    if (!isObjectId(projectId)) return res.status(400).json({ error: 'Valid projectId is required' })
+    const named = [req.body && req.body.projectId, req.query && req.query.projectId].map((v) => asString(v).trim()).filter(Boolean)
+    const projectId = named[0]
+    if (!isObjectId(projectId) || named.some((id) => id !== projectId)) return res.status(400).json({ error: 'Valid projectId is required' })
     if (req.params.runId && !isObjectId(req.params.runId)) return res.status(400).json({ error: 'Invalid run id' })
     const project = await Project.findById(projectId).select('team users').lean()
     if (!project) return res.status(404).json({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
     req.agentProjectId = projectId
+    req.agentUserId = req.user._id || req.user.id
     return next()
   } catch (err) {
     console.error('[agent] access check error', err && (err.stack || err.message))
@@ -150,11 +152,8 @@ router.get(
       const limit = Math.min(100, Math.max(1, rawLimit))
 
       // The run first: if it finishes in between, its reply is in the messages.
-      const run = await AgentRun.findOne({ slot: projectId }).lean()
-      const messages = await AssistantChatMessage.find({ projectId })
-        .sort({ createdAt: -1 })
-        .limit(limit)
-        .lean()
+      const run = await findActiveRun(projectId, req.agentUserId)
+      const messages = await latestMessages({ projectId, userId: req.agentUserId, limit })
 
       return res.json({
         messages: messages.reverse().map((m) => (
@@ -169,6 +168,24 @@ router.get(
   }
 )
 
+// DELETE /api/agent/history?projectId=... deletes the caller's own chat
+router.delete(
+  '/history',
+  auth,
+  requireMember,
+  async (req, res) => {
+    try {
+      if (!await deleteChat(req.agentProjectId, req.agentUserId)) {
+        return res.status(409).json({ error: 'The Agent is still working on your request. Stop it first, or wait for it to finish.', code: 'AGENT_BUSY' })
+      }
+      return res.json({ ok: true })
+    } catch (err) {
+      console.error('[agent] delete history error', err && (err.stack || err.message))
+      return res.status(500).json({ error: 'Failed to delete the conversation' })
+    }
+  }
+)
+
 // GET /api/agent/runs/:runId?projectId=...&rev=...
 // Answers { unchanged: true } while nothing happened since `rev`.
 router.get(
@@ -179,7 +196,7 @@ router.get(
   requireMember,
   async (req, res) => {
     try {
-      const run = await AgentRun.findOne({ _id: req.params.runId, projectId: req.agentProjectId }).lean()
+      const run = await AgentRun.findOne({ _id: req.params.runId, projectId: req.agentProjectId, userId: req.agentUserId }).lean()
       if (!run) return res.status(404).json({ error: 'Run not found' })
       if (Number(req.query.rev) === run.rev) return res.json({ unchanged: true })
       return res.json({ run: runForClient(run) })
@@ -197,7 +214,7 @@ router.post(
   requireMember,
   async (req, res) => {
     try {
-      const run = await stopRun(req.agentProjectId, req.params.runId)
+      const run = await stopRun(req.agentProjectId, req.params.runId, req.agentUserId)
       if (!run) return res.status(404).json({ error: 'Run not found' })
       return res.json({ run: runForClient(run) })
     } catch (err) {
@@ -272,7 +289,7 @@ router.post(
       const attachmentSuffix = files.length ? ` (📎 ${files.length} file${files.length === 1 ? '' : 's'} attached)` : ''
       const run = await startRun({
         projectId,
-        userId: req.user && (req.user._id || req.user.id),
+        userId: req.agentUserId,
         request: messageText,
         displayText: messageText + attachmentSuffix,
         fileBlocks,
