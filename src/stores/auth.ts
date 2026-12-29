@@ -39,6 +39,7 @@ export interface User {
       equipmentListChartsDefault?: boolean;
       issuesListChartsDefault?: boolean;
       tasksListChartsDefault?: boolean;
+      startPage?: 'dashboard' | 'agent';
     };
   };
   social_media?: {

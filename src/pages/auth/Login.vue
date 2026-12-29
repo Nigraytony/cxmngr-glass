@@ -89,6 +89,7 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useUiStore } from '../../stores/ui'
 import { INVITATIONS_ROUTE, inviteToken } from '../../utils/inviteLink'
+import { startLocation } from '../../utils/startPage'
 
 const email = ref('')
 const password = ref('')
@@ -125,8 +126,8 @@ const submit = async () => {
     if (ok) {
       // Honour a saved return path — set by requireReAuth() when a refresh
       // failure interrupted the user mid-session — so they land back where
-      // they were instead of the default dashboard.
-      let dest = '/app'
+      // they were instead of on their start page.
+      let dest = startLocation(authStore.user)
       try {
         const saved = sessionStorage.getItem('auth.returnTo')
         if (saved && saved.startsWith('/') && !saved.startsWith('//') && saved !== '/login') {
