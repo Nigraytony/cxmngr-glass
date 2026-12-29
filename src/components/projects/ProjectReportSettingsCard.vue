@@ -10,6 +10,7 @@
         </div>
       </div>
       <button
+        v-if="!readOnly"
         type="button"
         :disabled="saving"
         class="px-3 py-1.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-100 hover:bg-emerald-500/30 text-sm disabled:opacity-50"
@@ -30,17 +31,20 @@
       >
         <input
           v-model="row.full"
+          :disabled="readOnly"
           type="text"
           placeholder="Full company name"
           class="col-span-7 rounded-md bg-white/10 border border-white/15 px-2 py-1.5 text-white text-sm placeholder-white/30"
         >
         <input
           v-model="row.short"
+          :disabled="readOnly"
           type="text"
           placeholder="Short"
           class="col-span-4 rounded-md bg-white/10 border border-white/15 px-2 py-1.5 text-white text-sm placeholder-white/30"
         >
         <button
+          v-if="!readOnly"
           type="button"
           class="col-span-1 text-rose-300/80 hover:text-rose-300 text-sm"
           title="Remove"
@@ -50,6 +54,7 @@
         </button>
       </div>
       <button
+        v-if="!readOnly"
         type="button"
         class="px-2 py-1 rounded-md bg-white/10 border border-white/20 hover:bg-white/15 text-white/80 text-xs"
         @click="shortNames.push({ full: '', short: '' })"
@@ -69,17 +74,20 @@
       >
         <input
           v-model="row.name"
+          :disabled="readOnly"
           type="text"
           placeholder="Name"
           class="col-span-6 rounded-md bg-white/10 border border-white/15 px-2 py-1.5 text-white text-sm placeholder-white/30"
         >
         <input
           v-model="row.company"
+          :disabled="readOnly"
           type="text"
           placeholder="Company"
           class="col-span-5 rounded-md bg-white/10 border border-white/15 px-2 py-1.5 text-white text-sm placeholder-white/30"
         >
         <button
+          v-if="!readOnly"
           type="button"
           class="col-span-1 text-rose-300/80 hover:text-rose-300 text-sm"
           title="Remove"
@@ -89,6 +97,7 @@
         </button>
       </div>
       <button
+        v-if="!readOnly"
         type="button"
         class="px-2 py-1 rounded-md bg-white/10 border border-white/20 hover:bg-white/15 text-white/80 text-xs"
         @click="distribution.push({ name: '', company: '' })"
@@ -111,6 +120,8 @@ const props = defineProps<{
   projectId: string
   /** The project's current reportSettings (hydrates the editors). */
   reportSettings?: Record<string, any> | null
+  /** For people who can't change the project. */
+  readOnly?: boolean
 }>()
 
 const ui = useUiStore()

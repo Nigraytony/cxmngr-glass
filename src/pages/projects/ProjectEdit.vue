@@ -61,7 +61,7 @@
 
     <!-- Subscription diagnostics: show Stripe publishable key detection -->
     <div
-      v-if="activeTab === 'subscription'"
+      v-if="activeTab === 'subscription' && canManageBilling"
       class="mb-3"
     >
       <div class="rounded p-3 bg-white/5 border border-white/10 text-sm">
@@ -103,10 +103,23 @@
         </div>
       </div>
       <div v-else>
-        <div v-show="activeTab === 'info'">
+        <!-- A disabled fieldset turns off every field inside it. -->
+        <fieldset
+          v-show="activeTab === 'info'"
+          :disabled="!canUpdateProject"
+          class="min-w-0"
+        >
+          <p
+            v-if="!canUpdateProject"
+            class="text-sm text-white/70 mb-4"
+          >
+            You can view these details. A project admin or CxA can change them.
+          </p>
+          <!-- The form knows only its own fields; keep the rest of the project. -->
           <ProjectForm
-            v-model="project"
+            :model-value="project"
             :errors="formErrors"
+            @update:model-value="project = { ...project, ...$event }"
           />
 
           <!--
@@ -314,14 +327,14 @@
               </div>
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <div v-show="activeTab === 'team'">
           <h3 class="text-md font-medium mb-2">
             Team
           </h3>
           <p class="text-sm text-white/70 mb-4">
-            Manage team membership and roles for this project.
+            {{ canManageTeam ? 'Manage team membership and roles for this project.' : 'The people on this project. A project admin or CxA can add or remove members.' }}
           </p>
           <div class="space-y-2">
             <div
@@ -539,7 +552,10 @@
 
             <!-- (Invites shown inline with team members; no separate invites list) -->
 
-            <div class="pt-2">
+            <div
+              v-if="canManageTeam"
+              class="pt-2"
+            >
               <h4 class="font-medium mb-2">
                 Add member
               </h4>
@@ -626,7 +642,7 @@
             Logos
           </h3>
           <p class="text-sm text-white/70 mb-4">
-            Manage both Client and Commissioning Agent logos. These are stored like user avatars (as URLs or data URIs).
+            {{ canUpdateProject ? 'Manage both Client and Commissioning Agent logos. These are stored like user avatars (as URLs or data URIs).' : 'The Client and Commissioning Agent logos. A project admin or CxA can change them.' }}
           </p>
 
           <!-- Client Logo -->
@@ -650,7 +666,7 @@
                     No logo
                   </div>
                 </div>
-                <div>
+                <div v-if="canUpdateProject">
                   <input
                     ref="clientFileInput"
                     type="file"
@@ -689,7 +705,7 @@
                     No logo
                   </div>
                 </div>
-                <div>
+                <div v-if="canUpdateProject">
                   <input
                     ref="cxaFileInput"
                     type="file"
@@ -735,7 +751,7 @@
                 Upgrade required
               </div>
               <div class="text-sm mt-1">
-                To use {{ upgradeFeature }}, please upgrade your plan below.
+                {{ canManageBilling ? `To use ${upgradeFeature === 'ai' ? 'AI' : upgradeFeature}, please upgrade your plan below.` : `This project's plan doesn't include ${upgradeFeature === 'ai' ? 'AI' : upgradeFeature}. Ask a project admin to upgrade it.` }}
               </div>
             </div>
 
@@ -820,575 +836,583 @@
               </div>
             </div>
 
-            <div class="p-4 rounded-lg bg-white/5 border border-white/10">
-              <label class="block text-sm font-medium mb-2">Choose a plan</label>
-              <div class="relative inline-block w-full">
-                <select
-                  v-model="selectedPrice"
-                  class="w-full appearance-none rounded-lg p-2 bg-white/5 border border-white/10 text-white backdrop-blur-md focus:ring-0 focus:border-white/20"
-                >
-                  <option
-                    v-for="p in prices"
-                    :key="p.id"
-                    :value="p.id"
+            <p
+              v-if="!canManageBilling"
+              class="text-sm text-white/70"
+            >
+              Only a project admin or this project's billing admin can change the plan or see payment details.
+            </p>
+            <template v-if="canManageBilling">
+              <div class="p-4 rounded-lg bg-white/5 border border-white/10">
+                <label class="block text-sm font-medium mb-2">Choose a plan</label>
+                <div class="relative inline-block w-full">
+                  <select
+                    v-model="selectedPrice"
+                    class="w-full appearance-none rounded-lg p-2 bg-white/5 border border-white/10 text-white backdrop-blur-md focus:ring-0 focus:border-white/20"
                   >
-                    {{ p.label }}
-                  </option>
-                </select>
-                <!-- custom arrow -->
-                <div class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-white/70">
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    aria-hidden
-                  >
-                    <path
-                      d="M6 8l4 4 4-4"
-                      stroke="currentColor"
-                      stroke-width="1.75"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
-                </div>
-              </div>
-
-              <div class="mt-2">
-                <span
-                  v-if="project && project.stripePriceId && project.stripePriceId === selectedPrice"
-                  class="inline-block px-2 py-1 text-xs bg-white/10 rounded-full"
-                >Current plan</span>
-              </div>
-
-              <!-- Selected plan details -->
-              <div
-                v-if="selectedPlanDetails"
-                class="mt-4 p-3 rounded-lg bg-white/5 border border-white/10"
-              >
-                <div class="flex items-center justify-between">
-                  <div class="font-medium text-white">
-                    {{ selectedPlanDetails.name }}
-                  </div>
-                  <div class="text-white/80">
-                    {{ selectedPlanDetails.price }}
+                    <option
+                      v-for="p in prices"
+                      :key="p.id"
+                      :value="p.id"
+                    >
+                      {{ p.label }}
+                    </option>
+                  </select>
+                  <!-- custom arrow -->
+                  <div class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-white/70">
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      aria-hidden
+                    >
+                      <path
+                        d="M6 8l4 4 4-4"
+                        stroke="currentColor"
+                        stroke-width="1.75"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
                   </div>
                 </div>
-                <p
-                  v-if="selectedPlanDetails.summary"
-                  class="text-sm text-white/70 mt-1"
-                >
-                  {{ selectedPlanDetails.summary }}
-                </p>
-                <ul
-                  v-if="selectedPlanDetails.features && selectedPlanDetails.features.length"
-                  class="mt-2 list-disc list-inside text-white/80 text-sm space-y-1"
-                >
-                  <li
-                    v-for="(f, i) in selectedPlanDetails.features"
-                    :key="i"
-                  >
-                    {{ f }}
-                  </li>
-                </ul>
-              </div>
 
-              <div class="mt-4 flex gap-3">
-                <button
-                  :disabled="loading || (hasSubscription && isSamePlanSelected) || !canManageBilling"
-                  :title="!canManageBilling ? 'You do not have permission to manage this project\'s subscription' : (hasSubscription && isSamePlanSelected ? 'Select a different plan to apply changes' : '')"
-                  class="px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50"
-                  @click="hasSubscription ? handleChangePlan() : startCheckout()"
-                >
-                  {{ loading || planChangeLoading ? '...' : (hasSubscription ? (isSamePlanSelected ? 'Plan is active' : 'Apply plan') : 'Subscribe') }}
-                </button>
-
-                <button
-                  v-if="billingSummary?.hasStripe !== false"
-                  :disabled="planPreviewLoading || !selectedPrice"
-                  :title="!selectedPrice ? 'Select a plan to preview proration' : (planPreviewLoading ? 'Loading preview…' : '')"
-                  class="px-4 py-2 rounded border"
-                  @click="handlePreviewPlan"
-                >
-                  {{ planPreviewLoading ? '...' : 'Preview proration' }}
-                </button>
-
-                <button
-                  :disabled="loading || cancelLoading || resumeLoading"
-                  class="px-4 py-2 rounded border"
-                  @click="hasSubscription ? (billingSummary?.cancelAtPeriodEnd ? handleResume() : handleCancel(true)) : openBillingPortal"
-                >
-                  {{ billingSummary?.cancelAtPeriodEnd ? (resumeLoading ? '...' : 'Resume') : (cancelLoading ? '...' : 'Cancel at period end') }}
-                </button>
-
-                <button
-                  v-if="!project?.stripeSubscriptionId || billingSummary?.hasStripe === false"
-                  class="px-4 py-2 rounded border"
-                  :disabled="reconcileLoading"
-                  :title="'Attempt to link this project to the latest active Stripe subscription'"
-                  @click="handleReconcileSubscription"
-                >
-                  {{ reconcileLoading ? 'Reconciling…' : 'Reconcile subscription link' }}
-                </button>
-              </div>
-
-              <div class="mt-3 flex flex-col sm:flex-row gap-2 items-start sm:items-center">
-                <input
-                  v-model="promotionCode"
-                  placeholder="Promotion code"
-                  class="w-full sm:w-64 rounded bg-white/5 border border-white/10 px-3 py-2 text-white"
-                >
-                <button
-                  class="px-3 py-2 rounded bg-white/10 border border-white/20 text-sm"
-                  :disabled="applyingPromotion || loading"
-                  @click="hasSubscription ? applyPromotionToSubscription() : startCheckout()"
-                >
-                  {{ applyingPromotion ? 'Applying…' : (hasSubscription ? 'Apply to subscription' : 'Use at checkout') }}
-                </button>
-                <button
-                  v-if="promotionCode"
-                  class="px-3 py-2 rounded border border-white/20 text-sm"
-                  :title="'Clear the pending promotion code'"
-                  @click="promotionCode = ''"
-                >
-                  Remove promotion
-                </button>
-                <button
-                  class="px-3 py-2 rounded bg-white/10 border border-white/20 text-sm"
-                  :disabled="loading"
-                  :title="'Reset this project\'s features to the current plan defaults'"
-                  @click="resetFeaturesToPlanDefaults"
-                >
-                  Reset features to plan defaults
-                </button>
-              </div>
-
-              <div
-                v-if="planPreview && planPreview.lines && planPreview.lines.length"
-                class="mt-3 text-sm text-white/80 bg-white/5 rounded-lg p-3 border border-white/10"
-              >
-                <div class="font-semibold mb-2">
-                  Proration preview
-                </div>
-                <ul class="space-y-1">
-                  <li
-                    v-for="line in planPreview.lines"
-                    :key="line.id"
-                    class="flex justify-between"
-                  >
-                    <span>{{ line.description }}</span>
-                    <span>{{ line.amount != null ? line.amount.toFixed(2) : '' }}</span>
-                  </li>
-                </ul>
                 <div class="mt-2">
-                  Amount due next invoice: {{ planPreview.amount_due != null ? planPreview.amount_due.toFixed(2) : 'n/a' }}
+                  <span
+                    v-if="project && project.stripePriceId && project.stripePriceId === selectedPrice"
+                    class="inline-block px-2 py-1 text-xs bg-white/10 rounded-full"
+                  >Current plan</span>
+                </div>
+
+                <!-- Selected plan details -->
+                <div
+                  v-if="selectedPlanDetails"
+                  class="mt-4 p-3 rounded-lg bg-white/5 border border-white/10"
+                >
+                  <div class="flex items-center justify-between">
+                    <div class="font-medium text-white">
+                      {{ selectedPlanDetails.name }}
+                    </div>
+                    <div class="text-white/80">
+                      {{ selectedPlanDetails.price }}
+                    </div>
+                  </div>
+                  <p
+                    v-if="selectedPlanDetails.summary"
+                    class="text-sm text-white/70 mt-1"
+                  >
+                    {{ selectedPlanDetails.summary }}
+                  </p>
+                  <ul
+                    v-if="selectedPlanDetails.features && selectedPlanDetails.features.length"
+                    class="mt-2 list-disc list-inside text-white/80 text-sm space-y-1"
+                  >
+                    <li
+                      v-for="(f, i) in selectedPlanDetails.features"
+                      :key="i"
+                    >
+                      {{ f }}
+                    </li>
+                  </ul>
+                </div>
+
+                <div class="mt-4 flex gap-3">
+                  <button
+                    :disabled="loading || (hasSubscription && isSamePlanSelected)"
+                    :title="hasSubscription && isSamePlanSelected ? 'Select a different plan to apply changes' : ''"
+                    class="px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50"
+                    @click="hasSubscription ? handleChangePlan() : startCheckout()"
+                  >
+                    {{ loading || planChangeLoading ? '...' : (hasSubscription ? (isSamePlanSelected ? 'Plan is active' : 'Apply plan') : 'Subscribe') }}
+                  </button>
+
+                  <button
+                    v-if="billingSummary?.hasStripe !== false"
+                    :disabled="planPreviewLoading || !selectedPrice"
+                    :title="!selectedPrice ? 'Select a plan to preview proration' : (planPreviewLoading ? 'Loading preview…' : '')"
+                    class="px-4 py-2 rounded border"
+                    @click="handlePreviewPlan"
+                  >
+                    {{ planPreviewLoading ? '...' : 'Preview proration' }}
+                  </button>
+
+                  <button
+                    :disabled="loading || cancelLoading || resumeLoading"
+                    class="px-4 py-2 rounded border"
+                    @click="hasSubscription ? (billingSummary?.cancelAtPeriodEnd ? handleResume() : handleCancel(true)) : openBillingPortal"
+                  >
+                    {{ billingSummary?.cancelAtPeriodEnd ? (resumeLoading ? '...' : 'Resume') : (cancelLoading ? '...' : 'Cancel at period end') }}
+                  </button>
+
+                  <button
+                    v-if="!project?.stripeSubscriptionId || billingSummary?.hasStripe === false"
+                    class="px-4 py-2 rounded border"
+                    :disabled="reconcileLoading"
+                    :title="'Attempt to link this project to the latest active Stripe subscription'"
+                    @click="handleReconcileSubscription"
+                  >
+                    {{ reconcileLoading ? 'Reconciling…' : 'Reconcile subscription link' }}
+                  </button>
+                </div>
+
+                <div class="mt-3 flex flex-col sm:flex-row gap-2 items-start sm:items-center">
+                  <input
+                    v-model="promotionCode"
+                    placeholder="Promotion code"
+                    class="w-full sm:w-64 rounded bg-white/5 border border-white/10 px-3 py-2 text-white"
+                  >
+                  <button
+                    class="px-3 py-2 rounded bg-white/10 border border-white/20 text-sm"
+                    :disabled="applyingPromotion || loading"
+                    @click="hasSubscription ? applyPromotionToSubscription() : startCheckout()"
+                  >
+                    {{ applyingPromotion ? 'Applying…' : (hasSubscription ? 'Apply to subscription' : 'Use at checkout') }}
+                  </button>
+                  <button
+                    v-if="promotionCode"
+                    class="px-3 py-2 rounded border border-white/20 text-sm"
+                    :title="'Clear the pending promotion code'"
+                    @click="promotionCode = ''"
+                  >
+                    Remove promotion
+                  </button>
+                  <button
+                    class="px-3 py-2 rounded bg-white/10 border border-white/20 text-sm"
+                    :disabled="loading"
+                    :title="'Reset this project\'s features to the current plan defaults'"
+                    @click="resetFeaturesToPlanDefaults"
+                  >
+                    Reset features to plan defaults
+                  </button>
+                </div>
+
+                <div
+                  v-if="planPreview && planPreview.lines && planPreview.lines.length"
+                  class="mt-3 text-sm text-white/80 bg-white/5 rounded-lg p-3 border border-white/10"
+                >
+                  <div class="font-semibold mb-2">
+                    Proration preview
+                  </div>
+                  <ul class="space-y-1">
+                    <li
+                      v-for="line in planPreview.lines"
+                      :key="line.id"
+                      class="flex justify-between"
+                    >
+                      <span>{{ line.description }}</span>
+                      <span>{{ line.amount != null ? line.amount.toFixed(2) : '' }}</span>
+                    </li>
+                  </ul>
+                  <div class="mt-2">
+                    Amount due next invoice: {{ planPreview.amount_due != null ? planPreview.amount_due.toFixed(2) : 'n/a' }}
+                  </div>
+                  <div
+                    v-if="planPreview.total_discount_amounts && planPreview.total_discount_amounts.length"
+                    class="mt-2 text-xs text-white/70"
+                  >
+                    Discounts applied:
+                    <span
+                      v-for="(d, idx) in planPreview.total_discount_amounts"
+                      :key="idx"
+                      class="inline-block ml-1"
+                    >
+                      -{{ d.amount != null ? (d.amount / 100).toFixed(2) : '' }} {{ (planPreview.currency || 'usd').toUpperCase() }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="mt-3 text-sm text-white/80 bg-white/5 rounded-lg p-3 border border-white/10">
+                  <div class="font-semibold mb-1">
+                    Upcoming invoice
+                  </div>
+                  <div>
+                    <template v-if="billingSummary?.upcomingInvoice && billingSummary.upcomingInvoice.amount_due != null">
+                      Estimated total: ${{ (billingSummary.upcomingInvoice.amount_due / 100).toFixed(2) }} {{ (billingSummary.upcomingInvoice.currency || 'usd').toUpperCase() }}
+                    </template>
+                    <template v-else>
+                      Estimated total will appear after changes or near period end.
+                    </template>
+                  </div>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-lg bg-white/5 border border-white/10 space-y-3">
+                <div class="font-medium">
+                  Billing admin
+                </div>
+                <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+                  <select
+                    v-model="billingAdminUserId"
+                    class="w-full sm:w-80 rounded bg-white/5 border border-white/10 px-3 py-2 text-white"
+                  >
+                    <option :value="null">
+                      Select billing admin
+                    </option>
+                    <option
+                      v-for="member in billingAdminOptions"
+                      :key="member._id || member.email"
+                      :value="member._id || member.email"
+                    >
+                      {{ member.firstName }} {{ member.lastName }} ({{ member.email }})
+                    </option>
+                  </select>
+                  <button
+                    class="px-4 py-2 rounded bg-white/10 border border-white/20"
+                    :disabled="billingAdminLoading || !billingAdminUserId"
+                    @click="handleChangeBillingAdmin"
+                  >
+                    {{ billingAdminLoading ? '...' : 'Update billing admin' }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-lg bg-white/5 border border-white/10 space-y-3">
+                <div class="font-medium">
+                  Payment method
+                </div>
+                <div class="text-sm text-white/70">
+                  Use Stripe Elements to add a card, or paste a payment method ID to set default.
                 </div>
                 <div
-                  v-if="planPreview.total_discount_amounts && planPreview.total_discount_amounts.length"
-                  class="mt-2 text-xs text-white/70"
+                  v-if="!stripePublishableKey"
+                  class="text-sm text-red-300"
                 >
-                  Discounts applied:
-                  <span
-                    v-for="(d, idx) in planPreview.total_discount_amounts"
-                    :key="idx"
-                    class="inline-block ml-1"
-                  >
-                    -{{ d.amount != null ? (d.amount / 100).toFixed(2) : '' }} {{ (planPreview.currency || 'usd').toUpperCase() }}
-                  </span>
+                  Stripe publishable key not configured (VITE_STRIPE_PUBLISHABLE_KEY). Add to enable card capture.
                 </div>
-              </div>
-
-              <div class="mt-3 text-sm text-white/80 bg-white/5 rounded-lg p-3 border border-white/10">
-                <div class="font-semibold mb-1">
-                  Upcoming invoice
-                </div>
-                <div>
-                  <template v-if="billingSummary?.upcomingInvoice && billingSummary.upcomingInvoice.amount_due != null">
-                    Estimated total: ${{ (billingSummary.upcomingInvoice.amount_due / 100).toFixed(2) }} {{ (billingSummary.upcomingInvoice.currency || 'usd').toUpperCase() }}
-                  </template>
-                  <template v-else>
-                    Estimated total will appear after changes or near period end.
-                  </template>
-                </div>
-              </div>
-            </div>
-
-            <div class="p-4 rounded-lg bg-white/5 border border-white/10 space-y-3">
-              <div class="font-medium">
-                Billing admin
-              </div>
-              <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-                <select
-                  v-model="billingAdminUserId"
-                  class="w-full sm:w-80 rounded bg-white/5 border border-white/10 px-3 py-2 text-white"
-                >
-                  <option :value="null">
-                    Select billing admin
-                  </option>
-                  <option
-                    v-for="member in billingAdminOptions"
-                    :key="member._id || member.email"
-                    :value="member._id || member.email"
-                  >
-                    {{ member.firstName }} {{ member.lastName }} ({{ member.email }})
-                  </option>
-                </select>
-                <button
-                  class="px-4 py-2 rounded bg-white/10 border border-white/20"
-                  :disabled="billingAdminLoading || !billingAdminUserId"
-                  @click="handleChangeBillingAdmin"
-                >
-                  {{ billingAdminLoading ? '...' : 'Update billing admin' }}
-                </button>
-              </div>
-            </div>
-
-            <div class="p-4 rounded-lg bg-white/5 border border-white/10 space-y-3">
-              <div class="font-medium">
-                Payment method
-              </div>
-              <div class="text-sm text-white/70">
-                Use Stripe Elements to add a card, or paste a payment method ID to set default.
-              </div>
-              <div
-                v-if="!stripePublishableKey"
-                class="text-sm text-red-300"
-              >
-                Stripe publishable key not configured (VITE_STRIPE_PUBLISHABLE_KEY). Add to enable card capture.
-              </div>
-              <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-                <button
-                  class="px-4 py-2 rounded bg-white/10 border border-white/20"
-                  :disabled="paymentMethodLoading || !stripePublishableKey"
-                  @click="handleSetupIntent"
-                >
-                  {{ paymentMethodLoading ? '...' : 'Start card setup' }}
-                </button>
-              </div>
-              <BillingCardForm
-                v-if="showCardForm && cardSetupClientSecret && stripePublishableKey"
-                :client-secret="cardSetupClientSecret"
-                :publishable-key="String(stripePublishableKey)"
-                @success="handleCardSaved"
-                @error="handleCardError"
-                @cancel="handleCardCancel"
-              />
-
-              <div class="space-y-2">
-                <div class="flex items-center gap-2 text-sm text-white/80">
-                  <span class="font-medium">Saved cards</span>
-                  <span
-                    v-if="paymentMethodsLoading"
-                    class="text-white/60"
-                  >Loading…</span>
+                <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
                   <button
-                    class="px-2 py-1 rounded bg-white/10 border border-white/20 text-xs"
-                    :disabled="paymentMethodsLoading"
-                    @click="loadPaymentMethods"
+                    class="px-4 py-2 rounded bg-white/10 border border-white/20"
+                    :disabled="paymentMethodLoading || !stripePublishableKey"
+                    @click="handleSetupIntent"
                   >
-                    Refresh
+                    {{ paymentMethodLoading ? '...' : 'Start card setup' }}
+                  </button>
+                </div>
+                <BillingCardForm
+                  v-if="showCardForm && cardSetupClientSecret && stripePublishableKey"
+                  :client-secret="cardSetupClientSecret"
+                  :publishable-key="String(stripePublishableKey)"
+                  @success="handleCardSaved"
+                  @error="handleCardError"
+                  @cancel="handleCardCancel"
+                />
+
+                <div class="space-y-2">
+                  <div class="flex items-center gap-2 text-sm text-white/80">
+                    <span class="font-medium">Saved cards</span>
+                    <span
+                      v-if="paymentMethodsLoading"
+                      class="text-white/60"
+                    >Loading…</span>
+                    <button
+                      class="px-2 py-1 rounded bg-white/10 border border-white/20 text-xs"
+                      :disabled="paymentMethodsLoading"
+                      @click="loadPaymentMethods"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  <div
+                    v-if="paymentMethodsError"
+                    class="text-sm text-red-300"
+                  >
+                    {{ paymentMethodsError }}
+                  </div>
+                  <div
+                    v-if="!paymentMethodsLoading && (!paymentMethods || paymentMethods.length === 0)"
+                    class="text-white/60 text-sm"
+                  >
+                    No saved cards.
+                  </div>
+                  <div
+                    v-for="pm in paymentMethods"
+                    :key="pm.id"
+                    class="flex items-center justify-between px-3 py-2 rounded bg-white/5 border border-white/10"
+                  >
+                    <div class="text-sm text-white/80">
+                      {{ pm.brand }} •••• {{ pm.last4 }} exp {{ pm.exp_month }}/{{ pm.exp_year }}
+                      <span
+                        v-if="pm.isDefault"
+                        class="ml-2 text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-100"
+                      >
+                        Default
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <button
+                        class="px-3 py-1 rounded bg-white/10 border border-white/20 text-xs"
+                        :disabled="paymentMethodLoading || pm.isDefault"
+                        @click="() => makeDefaultFromList(pm.id)"
+                      >
+                        Make default
+                      </button>
+                      <button
+                        class="px-3 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-200 text-xs"
+                        :disabled="paymentMethodsLoading"
+                        @click="handleDetach(pm.id)"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+                  <button
+                    class="px-3 py-2 rounded bg-white/10 border border-white/20 text-sm"
+                    @click="showManualPm = !showManualPm"
+                  >
+                    {{ showManualPm ? 'Hide manual PM entry' : 'Manual payment method ID' }}
                   </button>
                 </div>
                 <div
-                  v-if="paymentMethodsError"
-                  class="text-sm text-red-300"
+                  v-if="showManualPm"
+                  class="flex flex-col sm:flex-row gap-3 items-start sm:items-center"
                 >
-                  {{ paymentMethodsError }}
+                  <input
+                    v-model="paymentMethodId"
+                    placeholder="pm_xxx"
+                    class="w-full sm:w-64 rounded bg-white/5 border border-white/10 px-3 py-2 text-white"
+                  >
+                  <button
+                    class="px-4 py-2 rounded bg-blue-600 text-white"
+                    :disabled="paymentMethodLoading"
+                    @click="handleUpdatePaymentMethod"
+                  >
+                    {{ paymentMethodLoading ? '...' : 'Set default' }}
+                  </button>
                 </div>
-                <div
-                  v-if="!paymentMethodsLoading && (!paymentMethods || paymentMethods.length === 0)"
-                  class="text-white/60 text-sm"
-                >
-                  No saved cards.
-                </div>
-                <div
-                  v-for="pm in paymentMethods"
-                  :key="pm.id"
-                  class="flex items-center justify-between px-3 py-2 rounded bg-white/5 border border-white/10"
-                >
-                  <div class="text-sm text-white/80">
-                    {{ pm.brand }} •••• {{ pm.last4 }} exp {{ pm.exp_month }}/{{ pm.exp_year }}
-                    <span
-                      v-if="pm.isDefault"
-                      class="ml-2 text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-100"
+              </div>
+
+              <!-- Transactions: invoices/charges -->
+              <div class="p-4 rounded-lg bg-white/5 border border-white/10 mt-4">
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-3">
+                  <div class="font-medium text-base">
+                    Transactions
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <label class="flex items-center gap-1">
+                      <span>Status</span>
+                      <select
+                        v-model="transactionsStatus"
+                        class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
+                        @change="transactionsPage=1; loadTransactions()"
+                      >
+                        <option value="all">All</option>
+                        <option value="paid">Paid</option>
+                        <option value="open">Open</option>
+                        <option value="void">Void</option>
+                        <option value="uncollectible">Uncollectible</option>
+                        <option value="failed">Failed</option>
+                        <option value="succeeded">Succeeded</option>
+                      </select>
+                    </label>
+                    <label class="flex items-center gap-1">
+                      <span>Type</span>
+                      <select
+                        v-model="transactionsType"
+                        class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
+                        @change="transactionsPage=1; loadTransactions()"
+                      >
+                        <option value="all">All</option>
+                        <option value="invoice">Invoices</option>
+                        <option value="charge">Charges</option>
+                      </select>
+                    </label>
+                    <label class="flex items-center gap-1">
+                      <span>Start</span>
+                      <input
+                        v-model="transactionsStart"
+                        type="date"
+                        class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
+                        @change="transactionsPage=1; loadTransactions()"
+                      >
+                    </label>
+                    <label class="flex items-center gap-1">
+                      <span>End</span>
+                      <input
+                        v-model="transactionsEnd"
+                        type="date"
+                        class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
+                        @change="transactionsPage=1; loadTransactions()"
+                      >
+                    </label>
+                    <button
+                      class="px-3 py-1 rounded bg-white/10 border border-white/20 hover:bg-white/15"
+                      :disabled="transactionsLoading"
+                      @click="loadTransactions"
                     >
-                      Default
-                    </span>
+                      Refresh
+                    </button>
+                    <button
+                      class="px-3 py-1 rounded bg-white/10 border border-white/20 hover:bg-white/15"
+                      :disabled="transactionsLoading"
+                      @click="exportTransactionsCsv"
+                    >
+                      Export CSV
+                    </button>
                   </div>
                   <div class="flex items-center gap-2">
                     <button
-                      class="px-3 py-1 rounded bg-white/10 border border-white/20 text-xs"
-                      :disabled="paymentMethodLoading || pm.isDefault"
-                      @click="() => makeDefaultFromList(pm.id)"
+                      class="px-2 py-1 rounded bg-white/6"
+                      :disabled="transactionsPage<=1"
+                      @click="txnPrevPage"
                     >
-                      Make default
+                      Prev
                     </button>
+                    <div class="text-white/70">
+                      Page {{ transactionsPage }} / {{ Math.max(1, Math.ceil((transactionsTotal || 0) / transactionsPerPage)) }}
+                    </div>
                     <button
-                      class="px-3 py-1 rounded bg-red-500/15 border border-red-500/30 text-red-200 text-xs"
-                      :disabled="paymentMethodsLoading"
-                      @click="handleDetach(pm.id)"
+                      class="px-2 py-1 rounded bg-white/6"
+                      :disabled="transactionsPage >= Math.max(1, Math.ceil((transactionsTotal || 0) / transactionsPerPage))"
+                      @click="txnNextPage"
                     >
-                      Remove
+                      Next
                     </button>
+                    <select
+                      v-model.number="transactionsPerPage"
+                      class="ml-3 px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-sm"
+                      @change="transactionsPage=1; loadTransactions()"
+                    >
+                      <option :value="5">
+                        5
+                      </option>
+                      <option :value="10">
+                        10
+                      </option>
+                      <option :value="25">
+                        25
+                      </option>
+                      <option :value="50">
+                        50
+                      </option>
+                      <option :value="100">
+                        100
+                      </option>
+                    </select>
                   </div>
                 </div>
-              </div>
-
-              <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-                <button
-                  class="px-3 py-2 rounded bg-white/10 border border-white/20 text-sm"
-                  @click="showManualPm = !showManualPm"
+                <div
+                  v-if="checkoutPending"
+                  class="mb-3 rounded bg-blue-500/10 border border-blue-500/20 px-3 py-2 text-xs text-blue-100"
                 >
-                  {{ showManualPm ? 'Hide manual PM entry' : 'Manual payment method ID' }}
-                </button>
-              </div>
-              <div
-                v-if="showManualPm"
-                class="flex flex-col sm:flex-row gap-3 items-start sm:items-center"
-              >
-                <input
-                  v-model="paymentMethodId"
-                  placeholder="pm_xxx"
-                  class="w-full sm:w-64 rounded bg-white/5 border border-white/10 px-3 py-2 text-white"
+                  Checkout is pending. If you just completed checkout, wait a moment and refresh. If it doesn’t link automatically, use “Reconcile subscription link”.
+                </div>
+                <div
+                  v-if="transactionsWarning"
+                  class="mb-3 rounded bg-yellow-500/10 border border-yellow-500/20 px-3 py-2 text-xs text-yellow-100"
                 >
-                <button
-                  class="px-4 py-2 rounded bg-blue-600 text-white"
-                  :disabled="paymentMethodLoading"
-                  @click="handleUpdatePaymentMethod"
+                  {{ transactionsWarning }}
+                </div>
+                <div
+                  v-if="transactionsLoading"
+                  class="text-white/70"
                 >
-                  {{ paymentMethodLoading ? '...' : 'Set default' }}
-                </button>
-              </div>
-            </div>
-
-            <!-- Transactions: invoices/charges -->
-            <div class="p-4 rounded-lg bg-white/5 border border-white/10 mt-4">
-              <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-3">
-                <div class="font-medium text-base">
-                  Transactions
+                  Loading…
                 </div>
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <label class="flex items-center gap-1">
-                    <span>Status</span>
-                    <select
-                      v-model="transactionsStatus"
-                      class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
-                      @change="transactionsPage=1; loadTransactions()"
-                    >
-                      <option value="all">All</option>
-                      <option value="paid">Paid</option>
-                      <option value="open">Open</option>
-                      <option value="void">Void</option>
-                      <option value="uncollectible">Uncollectible</option>
-                      <option value="failed">Failed</option>
-                      <option value="succeeded">Succeeded</option>
-                    </select>
-                  </label>
-                  <label class="flex items-center gap-1">
-                    <span>Type</span>
-                    <select
-                      v-model="transactionsType"
-                      class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
-                      @change="transactionsPage=1; loadTransactions()"
-                    >
-                      <option value="all">All</option>
-                      <option value="invoice">Invoices</option>
-                      <option value="charge">Charges</option>
-                    </select>
-                  </label>
-                  <label class="flex items-center gap-1">
-                    <span>Start</span>
-                    <input
-                      v-model="transactionsStart"
-                      type="date"
-                      class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
-                      @change="transactionsPage=1; loadTransactions()"
-                    >
-                  </label>
-                  <label class="flex items-center gap-1">
-                    <span>End</span>
-                    <input
-                      v-model="transactionsEnd"
-                      type="date"
-                      class="px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-xs"
-                      @change="transactionsPage=1; loadTransactions()"
-                    >
-                  </label>
-                  <button
-                    class="px-3 py-1 rounded bg-white/10 border border-white/20 hover:bg-white/15"
-                    :disabled="transactionsLoading"
-                    @click="loadTransactions"
-                  >
-                    Refresh
-                  </button>
-                  <button
-                    class="px-3 py-1 rounded bg-white/10 border border-white/20 hover:bg-white/15"
-                    :disabled="transactionsLoading"
-                    @click="exportTransactionsCsv"
-                  >
-                    Export CSV
-                  </button>
+                <div
+                  v-else-if="!transactions.length"
+                  class="text-white/60"
+                >
+                  No transactions found.
                 </div>
-                <div class="flex items-center gap-2">
-                  <button
-                    class="px-2 py-1 rounded bg-white/6"
-                    :disabled="transactionsPage<=1"
-                    @click="txnPrevPage"
-                  >
-                    Prev
-                  </button>
-                  <div class="text-white/70">
-                    Page {{ transactionsPage }} / {{ Math.max(1, Math.ceil((transactionsTotal || 0) / transactionsPerPage)) }}
-                  </div>
-                  <button
-                    class="px-2 py-1 rounded bg-white/6"
-                    :disabled="transactionsPage >= Math.max(1, Math.ceil((transactionsTotal || 0) / transactionsPerPage))"
-                    @click="txnNextPage"
-                  >
-                    Next
-                  </button>
-                  <select
-                    v-model.number="transactionsPerPage"
-                    class="ml-3 px-2 py-1 rounded bg-white/10 border border-white/20 text-white text-sm"
-                    @change="transactionsPage=1; loadTransactions()"
-                  >
-                    <option :value="5">
-                      5
-                    </option>
-                    <option :value="10">
-                      10
-                    </option>
-                    <option :value="25">
-                      25
-                    </option>
-                    <option :value="50">
-                      50
-                    </option>
-                    <option :value="100">
-                      100
-                    </option>
-                  </select>
-                </div>
+                <table
+                  v-else
+                  class="min-w-full text-sm"
+                >
+                  <thead class="bg-white/5 text-white/70 text-xs">
+                    <tr>
+                      <th class="px-3 py-2 text-left">
+                        Type
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Date
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Amount (gross)
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Discount
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Net
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Status
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Coupon/Promo
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Description
+                      </th>
+                      <th class="px-3 py-2 text-left">
+                        Link
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="txn in transactions"
+                      :key="txn.id"
+                      class="border-t border-white/10 hover:bg-white/3"
+                    >
+                      <td class="px-3 py-2 capitalize">
+                        {{ txn.type }}
+                      </td>
+                      <td class="px-3 py-2">
+                        {{ txn.ts ? new Date(txn.ts).toLocaleString() : '' }}
+                      </td>
+                      <td class="px-3 py-2">
+                        {{ txn.amount != null ? (txn.amount.toFixed(2) + ' ' + (txn.currency || '').toUpperCase()) : '' }}
+                      </td>
+                      <td class="px-3 py-2">
+                        {{ txn.discountAmount ? ('-' + txn.discountAmount.toFixed(2) + ' ' + (txn.currency || '').toUpperCase()) : '—' }}
+                      </td>
+                      <td class="px-3 py-2 truncate">
+                        {{ txn.netAmount != null ? (txn.netAmount.toFixed(2) + ' ' + (txn.currency || '').toUpperCase()) : '' }}
+                      </td>
+                      <td class="px-3 py-2">
+                        {{ txn.status }}
+                      </td>
+                      <td class="px-3 py-2">
+                        <div class="flex flex-col text-xs">
+                          <span v-if="txn.coupon && (txn.coupon.name || txn.coupon.id)">
+                            {{ txn.coupon.name || txn.coupon.id }}
+                          </span>
+                          <span v-if="txn.promotionCodeId">
+                            Code: {{ txn.promotionCodeId }}
+                          </span>
+                          <span v-if="!txn.coupon && !txn.promotionCodeId">
+                            —
+                          </span>
+                        </div>
+                      </td>
+                      <td class="px-3 py-2 truncate">
+                        {{ txn.description || '' }}
+                      </td>
+                      <td class="px-3 py-2">
+                        <a
+                          v-if="txn.invoiceUrl"
+                          :href="txn.invoiceUrl"
+                          target="_blank"
+                          class="text-white/80 hover:underline"
+                        >Invoice</a>
+                        <a
+                          v-if="txn.receiptUrl"
+                          :href="txn.receiptUrl"
+                          target="_blank"
+                          class="ml-2 text-white/80 hover:underline"
+                        >Receipt</a>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              <div
-                v-if="checkoutPending"
-                class="mb-3 rounded bg-blue-500/10 border border-blue-500/20 px-3 py-2 text-xs text-blue-100"
-              >
-                Checkout is pending. If you just completed checkout, wait a moment and refresh. If it doesn’t link automatically, use “Reconcile subscription link”.
-              </div>
-              <div
-                v-if="transactionsWarning"
-                class="mb-3 rounded bg-yellow-500/10 border border-yellow-500/20 px-3 py-2 text-xs text-yellow-100"
-              >
-                {{ transactionsWarning }}
-              </div>
-              <div
-                v-if="transactionsLoading"
-                class="text-white/70"
-              >
-                Loading…
-              </div>
-              <div
-                v-else-if="!transactions.length"
-                class="text-white/60"
-              >
-                No transactions found.
-              </div>
-              <table
-                v-else
-                class="min-w-full text-sm"
-              >
-                <thead class="bg-white/5 text-white/70 text-xs">
-                  <tr>
-                    <th class="px-3 py-2 text-left">
-                      Type
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Date
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Amount (gross)
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Discount
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Net
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Status
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Coupon/Promo
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Description
-                    </th>
-                    <th class="px-3 py-2 text-left">
-                      Link
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="txn in transactions"
-                    :key="txn.id"
-                    class="border-t border-white/10 hover:bg-white/3"
-                  >
-                    <td class="px-3 py-2 capitalize">
-                      {{ txn.type }}
-                    </td>
-                    <td class="px-3 py-2">
-                      {{ txn.ts ? new Date(txn.ts).toLocaleString() : '' }}
-                    </td>
-                    <td class="px-3 py-2">
-                      {{ txn.amount != null ? (txn.amount.toFixed(2) + ' ' + (txn.currency || '').toUpperCase()) : '' }}
-                    </td>
-                    <td class="px-3 py-2">
-                      {{ txn.discountAmount ? ('-' + txn.discountAmount.toFixed(2) + ' ' + (txn.currency || '').toUpperCase()) : '—' }}
-                    </td>
-                    <td class="px-3 py-2 truncate">
-                      {{ txn.netAmount != null ? (txn.netAmount.toFixed(2) + ' ' + (txn.currency || '').toUpperCase()) : '' }}
-                    </td>
-                    <td class="px-3 py-2">
-                      {{ txn.status }}
-                    </td>
-                    <td class="px-3 py-2">
-                      <div class="flex flex-col text-xs">
-                        <span v-if="txn.coupon && (txn.coupon.name || txn.coupon.id)">
-                          {{ txn.coupon.name || txn.coupon.id }}
-                        </span>
-                        <span v-if="txn.promotionCodeId">
-                          Code: {{ txn.promotionCodeId }}
-                        </span>
-                        <span v-if="!txn.coupon && !txn.promotionCodeId">
-                          —
-                        </span>
-                      </div>
-                    </td>
-                    <td class="px-3 py-2 truncate">
-                      {{ txn.description || '' }}
-                    </td>
-                    <td class="px-3 py-2">
-                      <a
-                        v-if="txn.invoiceUrl"
-                        :href="txn.invoiceUrl"
-                        target="_blank"
-                        class="text-white/80 hover:underline"
-                      >Invoice</a>
-                      <a
-                        v-if="txn.receiptUrl"
-                        :href="txn.receiptUrl"
-                        target="_blank"
-                        class="ml-2 text-white/80 hover:underline"
-                      >Receipt</a>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            </template>
           </div>
         </div>
 
@@ -1404,6 +1428,7 @@
               v-if="projectIdString"
               :project-id="projectIdString"
               :report-settings="project?.reportSettings || null"
+              :read-only="!canUpdateProject"
             />
           </div>
           <div class="rounded p-3">
@@ -1463,10 +1488,12 @@
                     </button>
                   </span>
                 </div>
-                <div class="flex items-center gap-2 mt-2 max-w-xl">
+                <div
+                  v-if="isProjectAdmin"
+                  class="flex items-center gap-2 mt-2 max-w-xl"
+                >
                   <input
                     v-model="projectTagInput"
-                    :disabled="!isProjectAdmin"
                     placeholder="Add a tag and press Enter…"
                     class="w-full px-3 py-2 rounded bg-white/10 border border-white/15 text-white placeholder-white/50 disabled:opacity-60"
                     @keydown.enter.prevent="addProjectTagFromInput"
@@ -1475,13 +1502,15 @@
                   <button
                     type="button"
                     class="h-10 px-3 rounded bg-white/6 hover:bg-white/10 border border-white/15 text-white/80 text-sm disabled:opacity-60"
-                    :disabled="!isProjectAdmin"
                     @click="addProjectTagFromInput"
                   >
                     Add
                   </button>
                 </div>
-                <p class="text-xs text-white/60 mt-1 max-w-2xl">
+                <p
+                  v-if="isProjectAdmin"
+                  class="text-xs text-white/60 mt-1 max-w-2xl"
+                >
                   Tip: use commas or Enter to add multiple tags.
                 </p>
 
@@ -2012,6 +2041,7 @@
                     <div class="relative inline-block w-full max-w-sm">
                       <select
                         v-model="project.searchMode"
+                        :disabled="!canUpdateProject"
                         class="w-full appearance-none rounded-lg p-2 bg-white/5 border border-white/10 text-white backdrop-blur-md focus:ring-0 focus:border-white/20"
                       >
                         <option value="substring">
@@ -2339,7 +2369,7 @@
 
       <div class="mt-6 flex items-center justify-end gap-2">
         <button
-          v-if="activeTab === 'team'"
+          v-if="activeTab === 'team' && canManageTeam"
           :disabled="addingMember"
           class="px-3 py-2 rounded-md bg-emerald-600/80 border border-emerald-400/60 text-white hover:bg-emerald-600 inline-flex items-center gap-2"
           :class="addingMember ? 'opacity-60 cursor-not-allowed' : ''"
@@ -2384,6 +2414,7 @@
           <span>{{ addingMember ? 'Adding…' : 'Add member' }}</span>
         </button>
         <button
+          v-if="canUpdateProject"
           :disabled="saving"
           class="px-3 py-2 rounded-md bg-white/20 border border-white/30 hover:bg-white/30 inline-flex items-center gap-2"
           :class="saving ? 'opacity-60 cursor-not-allowed' : ''"
@@ -2564,6 +2595,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useAuthStore } from '../../stores/auth'
+import { canInProject, canManageProjectBilling } from '../../utils/projectRole'
 import lists from '../../lists.js'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import ProjectForm from '../../components/ProjectForm.vue'
@@ -3623,6 +3655,10 @@ const isGlobalAdmin = computed(() => {
   return role === 'globaladmin' || role === 'superadmin'
 })
 
+// What the API lets this person do here; controls for anything else are not shown.
+const canUpdateProject = computed(() => canInProject(project.value, authStore.user, 'projects.update'))
+const canManageTeam = computed(() => canInProject(project.value, authStore.user, 'projects.users.manage'))
+const canManageBilling = computed(() => canManageProjectBilling(project.value, authStore.user))
 const canManageTeamRoles = computed(() => isProjectAdmin.value || isGlobalAdmin.value)
 const canRemoveProjectMembers = computed(() => isProjectAdmin.value || isGlobalAdmin.value)
 
@@ -4065,7 +4101,7 @@ onMounted(async () => {
 async function loadInvites() {
   try {
     const pid = projectId || (project.value && (project.value._id || project.value.id));
-    if (!pid) return;
+    if (!pid || !canManageTeam.value) return;
     const { data } = await http.get(`/api/projects/${pid}/invites`)
     invites.value = data || []
   } catch (err: any) {
@@ -4215,7 +4251,10 @@ function exportCsv() {
 // Lazy-load logs when tab is opened (initialize page)
 watch(activeTab, (t) => {
   if (t === 'logs' && (!logs.value.length || logsTotal.value === 0)) { logsPage.value = 1; loadLogs() }
-  if (t === 'subscription') { transactionsPage.value = 1; loadTransactions(); loadBillingSummary() }
+})
+// The project can arrive after the tab opens, and says whether this person manages billing.
+watch(() => activeTab.value === 'subscription' && canManageBilling.value, (show) => {
+  if (show) { transactionsPage.value = 1; loadTransactions(); loadBillingSummary() }
 })
 // Reload logs when type filter changes (server-side filter), reset to first page
 watch(selectedType, () => { logsPage.value = 1; loadLogs() })
@@ -4659,7 +4698,7 @@ const status = computed(() => billingSummary.value?.status || project.value?.str
 const planLabel = computed(() => {
   const summaryPlan = billingSummary.value?.plan
   if (summaryPlan && (summaryPlan.label || summaryPlan.name)) return summaryPlan.label || summaryPlan.name
-  const id = billingSummary.value?.priceId || project.value?.stripePriceId || selectedPrice.value || project.value?.subscriptionTier
+  const id = billingSummary.value?.priceId || project.value?.stripePriceId || project.value?.subscriptionTier || selectedPrice.value
   const details = id ? (planDetailsById.value && planDetailsById.value[id]) : null
   if (details && (details.name || details.label)) return details.name || details.label
   const p = (prices.value || []).find(x => x.id === id || x.priceId === id || x.key === id)
@@ -4674,28 +4713,6 @@ const planLabel = computed(() => {
 });
 const hasSubscription = computed(() => Boolean(billingSummary.value?.subscriptionId || project.value?.stripeSubscriptionId))
 const checkoutPending = computed(() => Boolean(project.value?.stripePriceId) && !project.value?.stripeSubscriptionId)
-// Frontend permission guard mirroring backend canManageBilling: allow global admins, project billing admin, or team admins
-const canManageBilling = computed(() => {
-  try {
-    const authUser: any = (authStore && (authStore as any).user) ? (authStore as any).user : null
-    const role = authUser?.role || 'user'
-    if (role === 'globaladmin' || role === 'superadmin') return true
-    const p: any = project.value || null
-    if (!p) return false
-    const uid = String(authUser?._id || authUser?.id || '')
-    const email = authUser?.email ? String(authUser.email).toLowerCase() : null
-    if (p.billingAdminUserId && String(p.billingAdminUserId) === uid) return true
-    const team = Array.isArray(p.team) ? p.team : []
-    const member = team.find((t: any) => {
-      if (!t) return false
-      if (t._id && String(t._id) === uid) return true
-      if (t.email && email && String(t.email).toLowerCase() === email) return true
-      return false
-    })
-    if (member && (member.role === 'admin' || member.role === 'globaladmin')) return true
-    return false
-  } catch (e) { return false }
-})
 const billingAdminOptions = computed(() => {
   const team = project.value && Array.isArray(project.value.team) ? project.value.team : []
   return team.filter((m: any) => m && (m._id || m.email))

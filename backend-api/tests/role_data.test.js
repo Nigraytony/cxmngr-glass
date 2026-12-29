@@ -162,7 +162,10 @@ describe('Data by role', function () {
     assert.ok(!/stripe|SECRET/.test(JSON.stringify(saved)))
     assert.strictEqual((await Project.findById(projectId).lean()).stripeSubscriptionId, 'sub_SECRET')
     assert.deepStrictEqual(showing(await projects(owner), 'sub_SECRET'), ['project', 'list'])
+    const invoices = async (who) => (await call('get', `/api/projects/${projectId}/invoices`, undefined, who)).status
+    assert.deepStrictEqual([await invoices(member), await invoices(owner)], [403, 200])
     await Project.updateOne({ _id: projectId }, { $set: { billingAdminUserId: member.id } })
+    assert.strictEqual(await invoices(member), 200)
     assert.ok(showing(await projects(member), 'sub_SECRET').includes('project'))
     await Project.updateOne({ _id: projectId }, { $set: { billingAdminUserId: null } })
   })

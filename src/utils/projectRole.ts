@@ -23,3 +23,12 @@ export function canInProject(project: any, user: any, permission: string): boole
   const permissions = findTeamMember(project, user)?.permissions
   return Array.isArray(permissions) && permissions.includes(permission)
 }
+
+/** Who may see and change the subscription. A CxA is not one of them unless made its billing admin. */
+export function canManageProjectBilling(project: any, user: any): boolean {
+  if (!project || !user) return false
+  if (['globaladmin', 'superadmin'].includes(user.role)) return true
+  const id = norm(user._id || user.id)
+  if (id && norm(project.billingAdminUserId) === id) return true
+  return ['admin', 'globaladmin'].includes(findTeamMember(project, user)?.role)
+}

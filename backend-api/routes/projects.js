@@ -514,8 +514,9 @@ router.get('/:id/invoices', auth, requireObjectIdParam('id'), requireProjectMemb
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 10));
 
     // Ensure project exists
-    const project = await Project.findById(id).select('_id');
+    const project = await Project.findById(id).select('team billingAdminUserId').lean();
     if (!project) return res.status(404).json({ error: 'Project not found' });
+    if (!canManageBilling(req.user, project)) return res.status(403).json({ error: 'Not authorized to view billing for this project' });
 
     const query = { projectId: String(id) };
     const total = await Invoice.countDocuments(query);
