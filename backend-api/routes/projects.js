@@ -1195,18 +1195,19 @@ router.post('/:id/set-default', auth, requireObjectIdParam('id'), requireProject
 // Change plan (update the price on the existing Stripe subscription item)
 // Preserves trial_end when subscription is in trialing state, so trial does not reset.
 // const { auth } = require('../middleware/auth');
-router.post('/:id/change-plan', auth, requireObjectIdParam('id'), requirePermission('projects.update', { projectParam: 'id' }), async (req, res) => {
+router.post('/:id/change-plan', auth, requireObjectIdParam('id'), requireProjectMember, async (req, res) => {
   try {
-    if (!stripe) return res.status(503).json({ error: 'Stripe not configured' });
     const projectId = req.params.id;
+    const project = await Project.findById(projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    if (!canManageBilling(req.user, project)) return res.status(403).json({ error: 'Not authorized to manage billing for this project' });
+    if (!stripe) return res.status(503).json({ error: 'Stripe not configured' });
     const { priceId, proration_behavior } = req.body || {};
     if (!priceId) return res.status(400).json({ error: 'priceId is required' });
     if (!isStripeIdLike(priceId, 'price_')) return res.status(400).json({ error: 'Invalid priceId' });
     const prorationBehavior = validateProrationBehavior(proration_behavior);
     if (proration_behavior && !prorationBehavior) return res.status(400).json({ error: 'Invalid proration_behavior' });
 
-    const project = await Project.findById(projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
     if (!project.stripeSubscriptionId) return res.status(400).json({ error: 'Project does not have an active subscription' });
 
     // Retrieve subscription

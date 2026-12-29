@@ -170,6 +170,20 @@ describe('Data by role', function () {
     await Project.updateOne({ _id: projectId }, { $set: { billingAdminUserId: null } })
   })
 
+  it('lets only those who manage billing change the plan', async () => {
+    // No real price, so the request stops before it would reach Stripe.
+    const change = async (who) => (await call('post', `/api/projects/${projectId}/change-plan`, { priceId: 'none' }, who)).status
+    await as([...READ, 'projects.update'])
+    assert.strictEqual(await change(member), 403)
+    await as([], 'CxA')
+    assert.strictEqual(await change(member), 403)
+    assert.ok([400, 503].includes(await change(owner)))
+    await as([])
+    await Project.updateOne({ _id: projectId }, { $set: { billingAdminUserId: member.id } })
+    assert.ok([400, 503].includes(await change(member)))
+    await Project.updateOne({ _id: projectId }, { $set: { billingAdminUserId: null } })
+  })
+
   it('shows the team to each other, but not invited addresses or what others may do', async () => {
     const byName = async (who) => Object.fromEntries((await ok('get', `/api/projects/${projectId}`, undefined, who)).team.map((m) => [m.firstName, m]))
     let team = await byName(member)
