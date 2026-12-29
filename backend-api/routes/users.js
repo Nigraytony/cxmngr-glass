@@ -18,6 +18,7 @@ const { auth } = require('../middleware/auth');
 const { requireNotDisabled } = require('../middleware/killSwitch');
 const { parseCookies } = require('../utils/cookies');
 const { signAccessToken, signRefreshToken, verifyRefreshToken, verifyAccessToken, verifyOfflineGrant } = require('../utils/jwt');
+const { userMatchesTeamMember } = require('../utils/projectMembership');
 const { DEMO_USER_EMAIL, seedDemoProject } = require('../utils/demoProject');
 const APP_URL = process.env.APP_URL || 'http://localhost:5173';
 
@@ -104,6 +105,12 @@ function addRefreshSession(user, refreshId, userAgent) {
   user.refreshTokenIssuedAt = null
 }
 
+function teamRole(project, user) {
+  const team = project && Array.isArray(project.team) ? project.team : []
+  const member = team.find((m) => userMatchesTeamMember(m, user))
+  return member && member.role ? String(member.role) : undefined
+}
+
 // Helper: hydrate user.projects from the Projects collection (avoid stale embedded fields)
 async function hydrateUserProjects(userObj) {
   try {
@@ -137,6 +144,8 @@ async function hydrateUserProjects(userObj) {
         // Expose only non-secret AI flags used for gating UI
         ai: proj && proj.ai ? { enabled: !!proj.ai.enabled, provider: proj.ai.provider, model: proj.ai.model, hasKey: !!proj.ai.hasKey } : (typeof p === 'object' && p ? p.ai : undefined),
         role: role || 'user',
+        // What they are on this project's team; `role` above is an account label.
+        teamRole: teamRole(proj, userObj),
         default: isDefault,
       }
     })

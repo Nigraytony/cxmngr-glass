@@ -1720,7 +1720,7 @@ async function onUnlinkIssue(issue: any) {
     try {
       const currentIssue = issuesById.value[issueId]
       if (currentIssue && String((currentIssue as any).systemId || '') === String(sid)) {
-        await issuesStore.updateIssue(issueId, { systemId: undefined } as any)
+        await issuesStore.updateIssue(issueId, { systemId: null } as any)
       }
     } catch { /* non-blocking */ }
 

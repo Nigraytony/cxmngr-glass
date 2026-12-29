@@ -34,6 +34,7 @@ const emit = defineEmits<{
 
 const isExpanded = computed(() => !!props.expanded[String(props.node.id)])
 const hasChildren = computed(() => Array.isArray(props.node.children) && props.node.children.length > 0)
+const isSelected = computed(() => props.selectedId === String(props.node.id))
 const pad = computed(() => `${props.depth * 14}px`)
 
 function toggle() { emit('toggle', String(props.node.id)) }
@@ -47,42 +48,46 @@ function del() { emit('delete', props.node) }
 <template>
   <li>
     <div
-      class="flex items-center gap-1 rounded-md hover:bg-white/5 pr-1"
+      class="flex flex-wrap items-center gap-1 rounded-md hover:bg-white/5 pr-1"
       :style="{ paddingLeft: pad }"
     >
       <button
         v-if="hasChildren"
         type="button"
-        class="w-5 h-5 grid place-items-center text-white/70 hover:text-white"
+        class="w-5 h-5 shrink-0 grid place-items-center text-white/70 hover:text-white"
         @click.stop="toggle"
       >
         <span v-if="isExpanded">▾</span><span v-else>▸</span>
       </button>
       <span
         v-else
-        class="w-5 h-5 inline-block"
+        class="w-5 h-5 shrink-0 inline-block"
       />
 
       <button
         type="button"
-        class="flex-1 min-w-0 text-left px-1 py-1 rounded text-white/90 hover:text-white"
-        :class="selectedId === String(node.id) ? 'bg-white/10 border border-white/10' : ''"
+        class="flex-1 text-left px-1 py-1 rounded text-white/90 hover:text-white"
+        :class="isSelected ? 'min-w-[9rem] bg-white/10 border border-white/10' : 'min-w-0'"
         @click="select"
       >
         <span class="flex items-center gap-1 min-w-0">
           <span class="text-white/70">📁</span>
           <span
-            class="truncate"
+            :class="isSelected ? 'min-w-0 break-words' : 'truncate'"
             :title="node.label || node.name"
           >{{ node.label || node.name }}</span>
         </span>
       </button>
 
-      <div class="flex items-center gap-1 shrink-0">
+      <!-- Only on the selected folder, so names get the width; below its name when there's no room beside it. -->
+      <div
+        v-if="isSelected"
+        class="ml-auto flex items-center shrink-0"
+      >
         <button
           v-if="canAdd"
           type="button"
-          class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
+          class="w-7 h-7 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="New subfolder"
           @click.stop="create"
         >
@@ -92,7 +97,7 @@ function del() { emit('delete', props.node) }
         <button
           v-if="canChange && !node.isRecord"
           type="button"
-          class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
+          class="w-7 h-7 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="Rename"
           @click.stop="rename"
         >
@@ -101,7 +106,7 @@ function del() { emit('delete', props.node) }
         <button
           v-if="canChange && !node.isRecord"
           type="button"
-          class="w-8 h-8 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
+          class="w-7 h-7 grid place-items-center rounded hover:bg-white/10 text-white/70 hover:text-white"
           title="Move"
           @click.stop="move"
         >
@@ -110,7 +115,7 @@ function del() { emit('delete', props.node) }
         <button
           v-if="canDelete"
           type="button"
-          class="w-8 h-8 grid place-items-center rounded hover:bg-red-500/20 text-red-100/80 hover:text-red-100"
+          class="w-7 h-7 grid place-items-center rounded hover:bg-red-500/20 text-red-100/80 hover:text-red-100"
           title="Delete"
           @click.stop="del"
         >
