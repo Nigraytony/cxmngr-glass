@@ -20,6 +20,7 @@ const Project = require('../models/project')
 const { isTruthy } = require('../middleware/validate')
 const { runAgent, newUsage } = require('./agentRunner')
 const { planAsText } = require('./agentPlan')
+const { saveFiles, loadFiles, loadLatestFiles, forgetFiles } = require('./agentFiles')
 const { loadAccess } = require('./agentPermissions')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('./agentPrompt')
 const { stepsForStorage, stepsFromStorage } = require('./agentSteps')
@@ -33,6 +34,7 @@ const SHUTDOWN_WAIT_MS = 20_000
 const MAX_ATTEMPTS = 5
 const MAX_HISTORY_MESSAGES = 30 // prior messages replayed as context
 const MAX_KEPT_MESSAGES = 300 // per project
+const FILE_MESSAGES = 10 // attached files stay in the context for this many messages
 const AI_FIELDS = 'ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag'
 
 const WORKER = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`
@@ -97,9 +99,23 @@ async function buildMessages(run, fileBlocks) {
   const history = await AssistantChatMessage
     .find({ projectId: run.projectId, createdAt: { $lte: run.createdAt }, _id: { $ne: run.userMessageId } })
     .sort({ createdAt: -1 }).limit(MAX_HISTORY_MESSAGES).lean()
+  // Newly attached files replace earlier ones, so requests don't keep growing.
+  // Only this person's own files: a teammate may not be allowed to see them.
+  const earlier = fileBlocks.length ? null : await loadLatestFiles({
+    projectId: run.projectId,
+    userId: run.userId,
+    messageIds: history.slice(0, FILE_MESSAGES).filter((m) => m.role === 'user').map((m) => m._id),
+  }).catch((e) => {
+    console.warn('[agent] could not read earlier files', e && e.message)
+    return null
+  })
   history.reverse()
   // History must start with a user message for every provider.
-  const replay = history.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: groundAssistantContent(m) }))
+  const replay = history.map((m) => {
+    if (m.role === 'assistant') return { role: 'assistant', content: groundAssistantContent(m) }
+    const text = asString(m.content)
+    return { role: 'user', content: earlier && earlier.messageId === String(m._id) ? [...earlier.blocks, { type: 'text', text }] : text }
+  })
   while (replay.length && replay[0].role !== 'user') replay.shift()
   const text = run.attempts > 1 ? `${run.request}\n\n${resumeNote(run)}` : run.request
   return [...replay, { role: 'user', content: fileBlocks.length ? [...fileBlocks, { type: 'text', text }] : text }]
@@ -144,17 +160,18 @@ function release(run, state) {
 }
 
 // Why a job picked up from another server can't go on, or ''.
-function resumeProblem(run) {
+function resumeProblem(run, fileBlocks) {
   if (run.attempts > MAX_ATTEMPTS) return 'This job kept being interrupted, so I stopped it.'
-  if (run.attempts > 1 && run.hasFiles) return 'The server restarted while I was working, and I no longer have the files you attached. Attach them again and reply "continue" to finish.'
+  if (run.hasFiles && !fileBlocks.length) return 'The server restarted while I was working, and I no longer have the files you attached. Attach them again and reply "continue" to finish.'
   return ''
 }
 
-async function work(run, fileBlocks, halted, signal, state, save) {
+async function work(run, uploaded, halted, signal, state, save) {
   const saved = await AssistantChatMessage.findById(run.replyId).select('content').lean()
   if (saved) return { status: 'done', message: saved.content }
 
-  const problem = resumeProblem(run)
+  const fileBlocks = run.hasFiles && !uploaded.length ? await loadFiles(run.userMessageId) : uploaded
+  const problem = resumeProblem(run, fileBlocks)
   if (problem) return { status: 'failed', message: problem }
   if (isTruthy(process.env.DISABLE_AI)) return { status: 'failed', message: 'The Agent is temporarily turned off. Try again later.' }
 
@@ -188,6 +205,10 @@ async function work(run, fileBlocks, halted, signal, state, save) {
   })
   if (result.stopped === 'error') console.warn('[agent] provider error', provider, model, String(run._id))
   const status = result.stopped === 'aborted' ? 'stopped' : result.stopped === 'error' ? 'failed' : 'done'
+  // The model never answered. A file it can't take would fail every later message too.
+  if (status === 'failed' && !state.usage.calls) {
+    await forgetFiles(run).catch((e) => console.warn('[agent] could not remove the attached files', e && e.message))
+  }
   return { status, message: result.message }
 }
 
@@ -317,6 +338,10 @@ async function startRun({ projectId, userId, request, displayText, fileBlocks = 
   } catch (e) {
     await AgentRun.deleteOne({ _id: run._id })
     throw e
+  }
+  if (userId && fileBlocks.length) {
+    await saveFiles({ projectId, userId, messageId: run.userMessageId, blocks: fileBlocks })
+      .catch((e) => console.warn('[agent] could not keep the attached files', e && e.message))
   }
   const doc = run.toObject()
   launch(doc, fileBlocks)

@@ -3279,8 +3279,8 @@ onMounted(async () => {
         descriptionHtml: activityData?.descriptionHtml || activityData?.description || '',
         type: activityData?.type || 'Site Visit Review',
         status: activityData?.status || 'draft',
-        startDate: activityData?.startDate ? activityData.startDate.substring(0,10) : form.startDate,
-        endDate: activityData?.endDate ? activityData.endDate.substring(0,10) : form.endDate,
+        startDate: activityData?.startDate ? activityData.startDate.substring(0,10) : '',
+        endDate: activityData?.endDate ? activityData.endDate.substring(0,10) : '',
         projectId: activityData?.projectId || form.projectId,
         location: activityData?.location || '',
         spaceId: (activityData as any)?.spaceId || null,
@@ -3538,6 +3538,12 @@ async function fetchFullEquipmentForReport(equipId: string) {
   }
 }
 
+// An activity may have no date yet; a cleared field is saved as null.
+function dateToIso(ymd: string): string | null {
+  const d = new Date(ymd || '')
+  return isNaN(d.getTime()) ? null : d.toISOString()
+}
+
 async function save() {
   if (saving.value) return
   if (!form.name) {
@@ -3548,7 +3554,7 @@ async function save() {
     ui.showError('Select a project')
     return
   }
-  const payload: any = { ...form, startDate: new Date(form.startDate).toISOString(), endDate: new Date(form.endDate).toISOString() }
+  const payload: any = { ...form, startDate: dateToIso(form.startDate), endDate: dateToIso(form.endDate) }
   payload.oprItemIds = normalizeOprItemIds((payload as any).oprItemIds)
   // Comments are saved on their own as they are added, edited or removed.
   delete payload.comments
@@ -3592,7 +3598,7 @@ async function uploadPhoto(file: File, onProgress: (pct: number) => void) {
   if (isNew.value) {
     if (!pendingCreatedId.value) {
       // Create the activity without navigating yet to avoid unmount during batch
-  const payload: any = { ...form, startDate: new Date(form.startDate).toISOString(), endDate: new Date(form.endDate).toISOString() }
+  const payload: any = { ...form, startDate: dateToIso(form.startDate), endDate: dateToIso(form.endDate) }
   payload.oprItemIds = normalizeOprItemIds((payload as any).oprItemIds)
   payload.projectId = String(form.projectId || projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || '')
       const created = await store.createActivity(payload)
@@ -3626,7 +3632,7 @@ function finalizeNewActivityIfNeeded() {
 
 async function saveAndGetId(): Promise<string> {
   if (!isNew.value) return id.value
-  const base: any = { ...form, startDate: new Date(form.startDate).toISOString(), endDate: new Date(form.endDate).toISOString() }
+  const base: any = { ...form, startDate: dateToIso(form.startDate), endDate: dateToIso(form.endDate) }
   base.oprItemIds = normalizeOprItemIds((base as any).oprItemIds)
   const existingSettings = (base.settings && typeof base.settings === 'object') ? base.settings : {}
   base.settings = { ...existingSettings, report: activityReport.value }

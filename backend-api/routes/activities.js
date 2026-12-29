@@ -10,7 +10,7 @@ const runMiddleware = require('../middleware/runMiddleware');
 const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
-const sanitizeHtml = require('sanitize-html');
+const { sanitizeActivityHtml } = require('../utils/richHtml');
 const mongoose = require('mongoose');
 const Issue = require('../models/issue');
 const Action = require('../models/action');
@@ -239,13 +239,7 @@ router.post(
 
     // sanitize descriptionHtml if present
     if (payload.descriptionHtml) {
-      payload.descriptionHtml = sanitizeHtml(payload.descriptionHtml, {
-        allowedTags: sanitizeHtml.defaults.allowedTags.concat(['h1', 'h2', 'h3', 'img']),
-        allowedAttributes: {
-          a: ['href', 'name', 'target'],
-          img: ['src', 'alt'],
-        },
-      });
+      payload.descriptionHtml = sanitizeActivityHtml(payload.descriptionHtml);
     }
 
     if (payload.oprItemIds !== undefined) {
@@ -418,7 +412,6 @@ router.get('/analytics', auth, requireFeature('activities'), requirePermission('
       ]),
       Activity.aggregate([
         { $match: projectMatch },
-        { $project: { startDate: { $ifNull: ['$startDate', '$createdAt'] } } },
         {
           $project: {
             month: {
@@ -824,13 +817,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
     }
 
     if (incoming.descriptionHtml) {
-      incoming.descriptionHtml = sanitizeHtml(incoming.descriptionHtml, {
-        allowedTags: sanitizeHtml.defaults.allowedTags.concat(['h1', 'h2', 'h3', 'img']),
-        allowedAttributes: {
-          a: ['href', 'name', 'target'],
-          img: ['src', 'alt'],
-        },
-      });
+      incoming.descriptionHtml = sanitizeActivityHtml(incoming.descriptionHtml);
     }
 
     // Load activity to determine project for RBAC/subscription checks

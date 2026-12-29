@@ -20,7 +20,7 @@ const agentRunSchema = new mongoose.Schema({
   stopRequested: { type: Boolean, default: false },
 
   request: { type: String, required: true },
-  // Uploaded files are only held in memory, so such a run can't change server.
+  // The files themselves are kept in AgentFile, under userMessageId.
   hasFiles: { type: Boolean, default: false },
   userMessageId: { type: mongoose.Schema.Types.ObjectId, required: true },
   replyId: { type: mongoose.Schema.Types.ObjectId, required: true },

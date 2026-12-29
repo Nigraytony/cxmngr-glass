@@ -35,10 +35,11 @@ const taskSchema = new mongoose.Schema({
     deleted: { type: Boolean, default: false },
 }, { timestamps: true });
 
-// Ensure sensible defaults for dates on save
+// Ensure sensible defaults for dates on save. A task known to have no date yet
+// (`$locals.undated`) stays without one.
 taskSchema.pre('save', function (next) {
     try {
-        if (!this.start && this.createdAt) this.start = this.createdAt;
+        if (!this.start && this.createdAt && !this.$locals.undated) this.start = this.createdAt;
         if (!this.end && this.start) this.end = this.start;
     } catch (e) { /* ignore */ }
     next();
