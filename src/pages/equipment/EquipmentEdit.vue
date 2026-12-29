@@ -745,6 +745,7 @@
           class="space-y-4"
         >
           <PhotoUploader
+            v-if="photosAccess.canAdd"
             button-label="Upload Photos"
             capture-label="Take Photo"
             :enable-capture="true"
@@ -780,6 +781,7 @@
                 class="relative group aspect-square rounded-md overflow-hidden border border-white/10 bg-black/20"
               >
                 <button
+                  v-if="mayChangePhoto(photo)"
                   type="button"
                   class="absolute top-1 right-1 z-10 h-7 w-7 grid place-items-center rounded-md bg-black/60 hover:bg-black/75 border border-white/20 text-white/90 disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Delete photo"
@@ -1531,7 +1533,10 @@
                 </div>
               </div>
             </div>
-            <div class="mt-3 flex items-center gap-2">
+            <div
+              v-if="mayChangePhoto(photos[viewerIndex])"
+              class="mt-3 flex items-center gap-2"
+            >
               <input
                 v-model="captionValue"
                 type="text"
@@ -1546,6 +1551,12 @@
               >
                 Save
               </button>
+            </div>
+            <div
+              v-else-if="captionValue"
+              class="mt-3 text-sm text-white/90"
+            >
+              {{ captionValue }}
             </div>
           </div>
         </div>
@@ -1593,6 +1604,7 @@
               Rotate
             </button>
             <button
+              v-if="mayChangePhoto(photos[viewerIndex])"
               class="px-3 py-2 rounded-md bg-red-500/20 border border-red-400/40 hover:bg-red-500/30 text-red-200"
               @click="deleteCurrentPhoto"
             >
@@ -1783,7 +1795,7 @@ import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import ConflictBanner from '../../components/ConflictBanner.vue'
 import Modal from '../../components/Modal.vue'
 import ChecklistPanel from '../../components/ChecklistPanel.vue'
-import { canAnswerChecklist, checklistAccess } from '../../utils/checklistAccess'
+import { canAnswerChecklist, canChangePhoto, checklistAccess, photoAccess } from '../../utils/checklistAccess'
 import FunctionalTestsPanel from '../../components/FunctionalTestsPanel.vue'
 import AzureAttachmentsPanel from '../../components/attachments/AzureAttachmentsPanel.vue'
 import ComponentsPanel from '../../components/ComponentsPanel.vue'
@@ -1795,7 +1807,7 @@ import { useProjectStore } from '../../stores/project'
 import { useSpacesStore } from '../../stores/spaces'
 import { useEquipmentStore, type Equipment } from '../../stores/equipment'
 import { useLocal, shouldFallBackToLocal, setOnline } from '../../data/offlineGate'
-import { savePhotoOffline, pendingPhotosFor } from '../../data/offlinePhotos'
+import { savePhotoOffline, pendingPhotosFor, removePendingPhoto } from '../../data/offlinePhotos'
 import { useUiStore } from '../../stores/ui'
 import { useIssuesStore } from '../../stores/issues'
 import { useAiStore, type SuggestedTag } from '../../stores/ai'
@@ -2255,6 +2267,23 @@ const photos = computed<any[]>(() => {
   return Array.isArray(arr) ? arr : []
 })
 
+const photosAccess = computed(() => photoAccess(projectStore.currentProject, authStore.user, 'equipment', checklists.value))
+const mayChangePhoto = (p: any) => Boolean(p && (p.__local || canChangePhoto(photosAccess.value, authStore.user, p.uploadedBy)))
+
+// Take only the photos from what the server sends: the rest of the form may hold
+// checklist answers and other edits that aren't saved yet.
+// `added`: several uploads run at once and may answer out of order, so keep the
+// photos that a later answer already brought.
+async function takePhotos(data: any, { added = false } = {}) {
+  if (Array.isArray(data?.photos)) {
+    const ids = new Set(data.photos.map((p: any) => String(p._id)))
+    const kept = added ? photos.value.filter((p: any) => !p.__local && !ids.has(String(p._id))) : []
+    ;(form.value as any).photos = [...data.photos, ...kept]
+  }
+  photosLoaded.value = true
+  await mergeLocalPhotos()
+}
+
 async function loadPhotos() {
   if (photosLoaded.value) return
   const eid = String(form.value.id || (form.value as any)._id || id.value || '')
@@ -2268,11 +2297,7 @@ async function loadPhotos() {
       data = await equipmentStore.fetchOne(eid)
       if (!data) throw e
     }
-    if (data) {
-      form.value = { ...(form.value as any), ...data, id: data._id || data.id || eid }
-    }
-    photosLoaded.value = true
-    await mergeLocalPhotos()
+    await takePhotos(data)
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to load photos')
   }
@@ -2307,13 +2332,7 @@ async function uploadPhoto(file: File, onProgress: (pct: number) => void) {
         onProgress(pct)
       },
     })
-    if (data) {
-      form.value = { ...(form.value as any), ...data, id: data._id || data.id || eid }
-    } else {
-      const fresh = await equipmentStore.fetchOne(eid)
-      if (fresh) form.value = { ...fresh }
-    }
-    photosLoaded.value = true
+    await takePhotos(data, { added: true })
     appendLog('photo.upload', 'Uploaded photo', { filename: file.name || '' })
     return data
   } catch (e: any) {
@@ -2377,10 +2396,17 @@ async function ensureReportData() {
 async function removePhotoAt(idx: number) {
   try {
     const eid = String(form.value.id || (form.value as any)._id || id.value || '')
-    if (!eid) return
-    await http.delete(`/api/equipment/${eid}/photos/${idx}`)
-    const fresh = await equipmentStore.fetchOne(eid)
-    if (fresh) form.value = { ...fresh }
+    const photo = photos.value[idx]
+    if (!eid || !photo) return
+    // Taken offline and not uploaded yet: it is only on this device.
+    if (photo.__local) {
+      await removePendingPhoto(photo.__localId)
+      ;(form.value as any).photos = photos.value.filter((p: any) => p !== photo)
+      ui.showSuccess('Photo removed')
+      return
+    }
+    const { data } = await http.delete(`/api/equipment/${eid}/photos/${idx}`, { params: { photoId: photo._id } })
+    await takePhotos(data)
     ui.showSuccess('Photo removed')
     appendLog('photo.remove', 'Removed photo', { index: idx })
   } catch (e: any) {
@@ -2429,9 +2455,8 @@ async function saveCaption() {
   try {
     savingCaption.value = true
     const caption = captionValue.value || ''
-    await http.patch(`/api/equipment/${eid}/photos/${viewerIndex.value}`, { caption }, { headers: { 'Content-Type': 'application/json' } })
-    const fresh = await equipmentStore.fetchOne(eid)
-    if (fresh) form.value = { ...fresh }
+    const { data } = await http.patch(`/api/equipment/${eid}/photos/${viewerIndex.value}`, { caption }, { params: { photoId: photos.value[viewerIndex.value]?._id }, headers: { 'Content-Type': 'application/json' } })
+    await takePhotos(data)
     ui.showSuccess('Caption saved')
     appendLog('photo.caption', 'Updated photo caption', { index: viewerIndex.value, caption })
   } catch (e: any) {

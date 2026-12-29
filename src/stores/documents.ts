@@ -24,6 +24,7 @@ export type DocFile = {
   contentType: string
   sizeBytes: number
   status: 'pending' | 'ready' | 'deleted'
+  createdBy?: string
   createdAt: string
   updatedAt: string
 }

@@ -18,6 +18,7 @@ const { requireNotDisabled } = require('../middleware/killSwitch');
 const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam, requireIntParam } = require('../middleware/validate');
 const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { checklistProgress } = require('../utils/checklistProgress');
+const { photoAccess, addedBy } = require('../utils/photoAccess');
 const { cascadeEquipment } = require('../utils/cascadeDelete');
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock');
 const { resolveLinkedIssues } = require('../utils/linkedIssues');
@@ -397,6 +398,8 @@ router.post(
     res.status(400).send({ error: error && error.message ? String(error.message) : 'Failed to create equipment' });
   }
 });
+
+const MAX_PHOTOS = 16
 
 function toPlainEquipment(doc) {
   if (!doc) return doc
@@ -1482,25 +1485,62 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
   }
 });
 
+// For the photo routes: loads the equipment and what the person may do with its
+// photos ('all' or 'own'). Answers the request and returns null if nothing.
+async function loadForPhotos(req, res) {
+  const equipment = await Equipment.findById(req.params.id).select('projectId checklists photos').lean()
+  if (!equipment) {
+    res.status(404).send({ error: 'Equipment not found' })
+    return null
+  }
+  req.body = req.body || {}
+  req.body.projectId = equipment.projectId
+  const project = await Project.findById(equipment.projectId).select('team').lean()
+  const access = await photoAccess(req.user, project, 'equipment', { checklists: toPlainEquipment(equipment).checklists })
+  if (!access) {
+    res.status(403).send({ error: 'Forbidden' })
+    return null
+  }
+  await runMiddleware(req, res, requireActiveProject)
+  return { photos: Array.isArray(equipment.photos) ? equipment.photos : [], access }
+}
+
+// The photo a request is about. Its position can change while someone has the
+// page open, so its id (?photoId=) decides when given.
+function findPhoto(req, res, { photos, access }) {
+  const photoId = String(req.query.photoId || '')
+  const photo = photoId ? photos.find((p) => String(p._id) === photoId) : photos[parseInt(req.params.index, 10)]
+  if (!photo) {
+    res.status(photoId ? 404 : 400).send({ error: photoId ? 'This photo was already removed' : 'Photo index out of range' })
+    return null
+  }
+  if (access !== 'all' && !addedBy(req.user, photo.uploadedBy)) {
+    res.status(403).send({ error: 'You can only change photos you added' })
+    return null
+  }
+  return photo._id ? { _id: photo._id } : { filename: photo.filename, createdAt: photo.createdAt }
+}
+
+// Photos are changed in one step and leave the record's version alone, so a
+// photo never undoes or blocks what someone else is saving on the record.
+async function sendWithPhotos(req, res) {
+  res.status(200).send(toPlainEquipment(await Equipment.findById(req.params.id)))
+}
+
 // Upload photos for an equipment (multipart/form-data)
 router.post('/:id/photos', auth, requireNotDisabled('uploads'), requireObjectIdParam('id'), loadEquipmentProjectId, requireFeature('equipment'), uploadLimiter, upload.array('photos', 16), async (req, res) => {
   try {
-    const equipment = await Equipment.findById(req.params.id);
-    if (!equipment) return res.status(404).send({ error: 'Equipment not found' });
+    const found = await loadForPhotos(req, res)
+    if (!found) return
 
-    // attach projectId for RBAC/subscription checks
-    req.body = req.body || {};
-    req.body.projectId = equipment.projectId;
-
-    await runMiddleware(req, res, requirePermission('equipment.update', { projectParam: 'projectId' }));
-    await runMiddleware(req, res, requireActiveProject);
-
-    const existingCount = Array.isArray(equipment.photos) ? equipment.photos.length : 0;
     const incomingFiles = Array.isArray(req.files) ? req.files : [];
-    if (existingCount + incomingFiles.length > 16) {
-      return res.status(400).send({ error: 'Total photos would exceed maximum of 16' });
-    }
+    const tooMany = () => res.status(400).send({ error: `Total photos would exceed maximum of ${MAX_PHOTOS}` })
+    if (found.photos.length + incomingFiles.length > MAX_PHOTOS) return tooMany()
 
+    const uploader = req.user || {};
+    const uploadedByName = [uploader.firstName, uploader.lastName].filter(Boolean).join(' ') || uploader.email || ''
+    const uploadedByAvatar = uploader.avatar || (uploader.contact && uploader.contact.avatar) || ''
+    const added = []
     for (const file of incomingFiles) {
       if (!file.mimetype.startsWith('image/')) {
         return res.status(400).send({ error: 'Only image files are allowed' });
@@ -1508,17 +1548,12 @@ router.post('/:id/photos', auth, requireNotDisabled('uploads'), requireObjectIdP
       if (file.size > 250 * 1024) {
         return res.status(400).send({ error: `File ${file.originalname} exceeds 250KB` });
       }
-      const b64 = file.buffer.toString('base64');
-      const uploader = req.user || {};
-      const uploadedByName = [uploader.firstName, uploader.lastName].filter(Boolean).join(' ') || uploader.email || ''
-      const uploadedByAvatar = uploader.avatar || (uploader.contact && uploader.contact.avatar) || ''
-      equipment.photos = Array.isArray(equipment.photos) ? equipment.photos : []
-      equipment.photos.push({
+      added.push({
         filename: file.originalname,
-        data: `data:${file.mimetype};base64,${b64}`,
+        data: `data:${file.mimetype};base64,${file.buffer.toString('base64')}`,
         contentType: file.mimetype,
         size: file.size,
-        uploadedBy: req.user ? req.user._id : undefined,
+        uploadedBy: uploader._id,
         uploadedByName,
         uploadedByAvatar,
         caption: '',
@@ -1526,60 +1561,48 @@ router.post('/:id/photos', auth, requireNotDisabled('uploads'), requireObjectIdP
       });
     }
 
-    await equipment.save();
-    res.status(200).send(toPlainEquipment(equipment));
+    if (added.length) {
+      // Several photos arrive at once; the limit holds for all of them together.
+      const saved = await Equipment.updateOne(
+        { _id: req.params.id, [`photos.${MAX_PHOTOS - added.length}`]: { $exists: false } },
+        { $push: { photos: { $each: added } }, $set: { updatedAt: new Date() } }
+      )
+      if (!saved.matchedCount) return tooMany()
+    }
+    await sendWithPhotos(req, res)
   } catch (error) {
     console.error('[equipment] upload photos error', error);
     res.status(500).send({ error: 'Upload failed' });
   }
 });
 
-// Remove a single photo by index
+// Remove a single photo
 router.delete('/:id/photos/:index', auth, requireNotDisabled('uploads'), requireObjectIdParam('id'), requireIntParam('index', { min: 0 }), loadEquipmentProjectId, requireFeature('equipment'), async (req, res) => {
   try {
-    const idx = parseInt(req.params.index, 10)
-    const equipment = await Equipment.findById(req.params.id)
-    if (!equipment) return res.status(404).send({ error: 'Equipment not found' })
-    // attach projectId for RBAC/subscription checks
-    req.body = req.body || {}
-    req.body.projectId = equipment.projectId
-
-    await runMiddleware(req, res, requirePermission('equipment.update', { projectParam: 'projectId' }));
-    await runMiddleware(req, res, requireActiveProject);
-
-    const arr = Array.isArray(equipment.photos) ? equipment.photos : []
-    if (idx >= arr.length) return res.status(400).send({ error: 'Photo index out of range' })
-    arr.splice(idx, 1)
-    equipment.photos = arr
-    await equipment.save()
-    res.status(200).send(toPlainEquipment(equipment))
+    const found = await loadForPhotos(req, res)
+    const photo = found && findPhoto(req, res, found)
+    if (!photo) return
+    await Equipment.updateOne({ _id: req.params.id }, { $pull: { photos: photo }, $set: { updatedAt: new Date() } })
+    await sendWithPhotos(req, res)
   } catch (error) {
     console.error('[equipment] remove photo error', error)
     res.status(500).send({ error: 'Failed to remove photo' })
   }
 })
 
-// Update photo metadata (e.g., caption) by index
+// Update a photo's caption
 router.patch('/:id/photos/:index', auth, requireNotDisabled('uploads'), requireObjectIdParam('id'), requireIntParam('index', { min: 0 }), loadEquipmentProjectId, requireFeature('equipment'), async (req, res) => {
   try {
-    const idx = parseInt(req.params.index, 10)
-    const equipment = await Equipment.findById(req.params.id)
-    if (!equipment) return res.status(404).send({ error: 'Equipment not found' })
-    // attach projectId for RBAC/subscription checks
-    req.body = req.body || {}
-    req.body.projectId = equipment.projectId
-
-    await runMiddleware(req, res, requirePermission('equipment.update', { projectParam: 'projectId' }));
-    await runMiddleware(req, res, requireActiveProject);
-
-    const arr = Array.isArray(equipment.photos) ? equipment.photos : []
-    if (idx >= arr.length) return res.status(400).send({ error: 'Photo index out of range' })
+    const found = await loadForPhotos(req, res)
+    const photo = found && findPhoto(req, res, found)
+    if (!photo) return
     if (typeof req.body.caption === 'string') {
-      arr[idx].caption = String(req.body.caption).slice(0, 500)
+      await Equipment.updateOne(
+        { _id: req.params.id, photos: { $elemMatch: photo } },
+        { $set: { 'photos.$.caption': req.body.caption.slice(0, 500), updatedAt: new Date() } }
+      )
     }
-    equipment.photos = arr
-    await equipment.save()
-    res.status(200).send(toPlainEquipment(equipment))
+    await sendWithPhotos(req, res)
   } catch (error) {
     console.error('[equipment] update photo meta error', error)
     res.status(500).send({ error: 'Failed to update photo' })

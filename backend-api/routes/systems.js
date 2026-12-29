@@ -14,6 +14,7 @@ const { requireFeature, enforceLimit } = require('../middleware/planGuard');
 const { requireBodyField, requireObjectIdBody, requireObjectIdParam, isObjectId } = require('../middleware/validate');
 const { checklistProgress } = require('../utils/checklistProgress');
 const { cascadeSystem } = require('../utils/cascadeDelete');
+const { deleteEntityMedia } = require('../utils/entityMedia');
 
 function asStr(v, { maxLen = 2000 } = {}) {
   if (v === undefined || v === null) return '';
@@ -481,6 +482,7 @@ router.delete(
       } catch (cascadeErr) {
         console.warn('[systems.delete] cascade failed', cascadeErr && cascadeErr.message ? cascadeErr.message : cascadeErr);
       }
+      await deleteEntityMedia(deleted.projectId, 'System', deleted._id);
       return res.status(200).json({ ok: true });
     } catch (err) {
       console.error('[systems] delete error', err && (err.stack || err.message || err));

@@ -7,11 +7,12 @@ const router = express.Router({ mergeParams: true })
 const { auth } = require('../middleware/auth')
 const { requireActiveProject } = require('../middleware/subscription')
 const { requireNotDisabled } = require('../middleware/killSwitch')
-const { requirePermission } = require('../middleware/rbac')
+const { requirePermission, hasPermission } = require('../middleware/rbac')
 const { isTruthy, requireObjectIdParam, requireObjectIdQuery, requireObjectIdBody } = require('../middleware/validate')
 const Project = require('../models/project')
 const DocFolder = require('../models/docFolder')
 const DocFile = require('../models/docFile')
+const System = require('../models/system')
 const { validateFolderName, validateFilename } = require('../utils/docsValidation')
 const { generateBlobSasUrl, blobExists, deleteBlob, diagnoseStorageConfig } = require('../utils/blobSas')
 const { getDocsAllowedContentTypes, getDocsMaxSizeBytes } = require('../config/docs')
@@ -19,6 +20,7 @@ const { rateLimit } = require('../middleware/rateLimit')
 const { docFolderLabels } = require('../utils/docFolderLabels')
 const { isOfficeDoc, convertOfficeDocToPdfBlob } = require('../utils/docsPreview')
 const { isGlobalAdmin, isProjectMember } = require('../utils/projectMembership')
+const { photoAccess, addedBy } = require('../utils/photoAccess')
 
 function asString(v) {
   return typeof v === 'string' ? v : (v == null ? '' : String(v))
@@ -94,6 +96,58 @@ async function requireDocsProjectAccess(req, res, next) {
   } catch (e) {
     return res.status(500).json({ error: 'Failed to authorize docs access' })
   }
+}
+
+const SYSTEM_PHOTOS = /^Photos\/System\/([0-9a-f]{24})$/
+
+/**
+ * Lets someone with the documents permission through, and for a system's photos
+ * also whoever answers its checklists (utils/photoAccess.js).
+ * `folderPath(req)` gives the path of the folder being changed. Goes after
+ * requireDocsProjectAccess, and after loadFile when it is about a file.
+ */
+function requireDocsChange(permission, folderPath) {
+  return async (req, res, next) => {
+    try {
+      const project = req.docsProject
+      if (await hasPermission(req.user, project, permission)) return next()
+      const path = asString(await folderPath(req))
+      const forbidden = () => res.status(403).json({ error: 'Forbidden' })
+
+      // The folders that every system's photos sit in.
+      if (folderPath === newFolderPath && (path === 'Photos' || path === 'Photos/System')) {
+        const systems = await System.find({ projectId: project._id }).select('checklists.responsible').lean()
+        for (const system of systems) {
+          // eslint-disable-next-line no-await-in-loop
+          if (await photoAccess(req.user, project, 'systems', system)) return next()
+        }
+        return forbidden()
+      }
+
+      const m = SYSTEM_PHOTOS.exec(path)
+      const system = m && await System.findOne({ _id: m[1], projectId: project._id }).select('checklists.responsible').lean()
+      const access = system ? await photoAccess(req.user, project, 'systems', system) : ''
+      if (access === 'all' || (access && (!req.docFile || addedBy(req.user, req.docFile.createdBy)))) return next()
+      return forbidden()
+    } catch (e) {
+      return res.status(500).json({ error: 'Failed to authorize docs access' })
+    }
+  }
+}
+
+async function folderPathById(projectId, folderId) {
+  if (!mongoose.Types.ObjectId.isValid(asString(folderId))) return ''
+  const folder = await DocFolder.findOne({ _id: asString(folderId), projectId, deletedAt: null }).select('path').lean()
+  return folder ? folder.path : ''
+}
+
+const filePath = (req) => folderPathById(req.params.projectId, req.docFile.folderId)
+const uploadPath = (req) => folderPathById(req.params.projectId, req.body && req.body.folderId)
+const newFolderPath = async (req) => {
+  const name = asString(req.body && req.body.name).trim()
+  if (!req.body || !req.body.parentId) return name
+  const parent = await folderPathById(req.params.projectId, req.body.parentId)
+  return parent ? `${parent}/${name}` : ''
 }
 
 function escapeRegex(value) {
@@ -305,8 +359,8 @@ router.post(
   requireNotDisabled('uploads'),
   requireObjectIdParam('projectId'),
   requireActiveProject,
-  requirePermission('documents.create', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
+  requireDocsChange('documents.create', newFolderPath),
   async (req, res) => {
     try {
       const orgId = req.docsOrgId
@@ -565,7 +619,7 @@ router.get(
       const files = await DocFile.find(baseQuery)
         .sort({ updatedAt: -1 })
         .limit(hasFolderId ? 1000 : 200)
-        .select('originalName contentType sizeBytes status createdAt updatedAt folderId')
+        .select('originalName contentType sizeBytes status createdAt createdBy updatedAt folderId')
         .lean()
 
       const folderIdSet = new Set(files.map((f) => String(f.folderId || '')).filter(Boolean))
@@ -590,6 +644,7 @@ router.get(
           contentType: f.contentType,
           sizeBytes: f.sizeBytes,
           status: f.status,
+          createdBy: f.createdBy ? String(f.createdBy) : undefined,
           createdAt: f.createdAt,
           updatedAt: f.updatedAt,
         })),
@@ -608,8 +663,8 @@ router.post(
   rateLimit({ windowMs: 60_000, max: 60, keyPrefix: 'docs-upload', keyFn: docsRateLimitKey }),
   requireObjectIdParam('projectId'),
   requireActiveProject,
-  requirePermission('documents.create', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
+  requireDocsChange('documents.create', uploadPath),
   requireObjectIdBody('folderId'),
   async (req, res) => {
     try {
@@ -718,9 +773,9 @@ router.post(
   requireObjectIdParam('projectId'),
   requireObjectIdParam('fileId'),
   requireActiveProject,
-  requirePermission('documents.create', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   loadFile,
+  requireDocsChange('documents.create', filePath),
   async (req, res) => {
     try {
       const orgId = req.docsOrgId
@@ -1012,9 +1067,9 @@ router.delete(
   requireObjectIdParam('projectId'),
   requireObjectIdParam('fileId'),
   requireActiveProject,
-  requirePermission('documents.delete', { projectParam: 'projectId' }),
   requireDocsProjectAccess,
   loadFile,
+  requireDocsChange('documents.delete', filePath),
   async (req, res) => {
     try {
       const orgId = req.docsOrgId

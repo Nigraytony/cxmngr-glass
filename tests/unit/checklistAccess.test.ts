@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import http from '../../src/utils/http'
 import { useUiStore } from '../../src/stores/ui'
-import { canAnswerChecklist, checklistAccess } from '../../src/utils/checklistAccess'
+import { canAnswerChecklist, canChangePhoto, checklistAccess, photoAccess } from '../../src/utils/checklistAccess'
 import ChecklistPanel from '../../src/components/ChecklistPanel.vue'
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({}) }))
@@ -24,6 +24,22 @@ describe('who may answer a checklist', () => {
     }
     const stranger = checklistAccess({ team: [] }, user, 'x')
     expect([stranger.canEdit, can(stranger, 'Engineer'), can(stranger, '')]).toEqual([false, false, false])
+  })
+})
+
+describe('who may add photos', () => {
+  it('matches the API', () => {
+    const photos = (role: string, permissions: string[] = [], who: any = user) =>
+      photoAccess({ team: [{ _id: 'u1', role, permissions }] }, who, 'systems', [{ responsible: 'Mechanical Contractor' }])
+    const mech = photos('mechanical contractor')
+    expect(mech).toEqual({ canAdd: true, canManage: false })
+    expect([canChangePhoto(mech, user, 'u1'), canChangePhoto(mech, user, 'u2'), canChangePhoto(mech, user, undefined)]).toEqual([true, false, false])
+    expect(photos('Electrical Contractor', ['equipment.update', 'systems.read'])).toEqual({ canAdd: false, canManage: false })
+    expect(photos('Engineer', ['systems.checklists.update'])).toEqual({ canAdd: true, canManage: false })
+    for (const a of [photos('CxA'), photos('Engineer', ['systems.update'])]) {
+      expect(a).toEqual({ canAdd: true, canManage: true })
+      expect(canChangePhoto(a, user, 'u2')).toBe(true)
+    }
   })
 })
 

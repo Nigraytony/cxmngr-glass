@@ -30,3 +30,25 @@ export function canAnswerChecklist(access: ChecklistAccess, section: { responsib
   const responsible = norm(section?.responsible)
   return responsible ? responsible === norm(access.role) : access.canEdit
 }
+
+/**
+ * Photos of a piece of equipment or a system: whoever may edit the record, and
+ * whoever answers a checklist on it (backend-api/utils/photoAccess.js).
+ */
+export interface PhotoAccess {
+  canAdd: boolean
+  /** Also change and remove photos that others added. */
+  canManage: boolean
+}
+
+export function photoAccess(project: any, user: any, kind: 'equipment' | 'systems', checklists: any[]): PhotoAccess {
+  const canManage = canInProject(project, user, `${kind}.update`)
+  const access = checklistAccess(project, user, `${kind}.checklists.update`)
+  return { canManage, canAdd: canManage || access.canEdit || checklists.some((s) => canAnswerChecklist(access, s)) }
+}
+
+/** `addedBy` is the id stored with the photo. */
+export function canChangePhoto(access: PhotoAccess, user: any, addedBy: unknown): boolean {
+  const me = String(user?._id || user?.id || '')
+  return access.canManage || Boolean(access.canAdd && me && String(addedBy || '') === me)
+}

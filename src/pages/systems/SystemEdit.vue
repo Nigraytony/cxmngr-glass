@@ -60,6 +60,32 @@
               stroke-linecap="round"
             /></svg>
             <svg
+              v-else-if="t === 'Photos'"
+              xmlns="http://www.w3.org/2000/svg"
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+            ><rect
+              x="3"
+              y="5"
+              width="18"
+              height="14"
+              rx="2"
+              ry="2"
+              stroke-width="1.5"
+            /><path
+              d="M8 11l3 3 2-2 4 4"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /><circle
+              cx="8.5"
+              cy="9.5"
+              r="1.5"
+              stroke-width="1.5"
+            /></svg>
+            <svg
               v-else-if="t === 'Checklists'"
               xmlns="http://www.w3.org/2000/svg"
               class="w-4 h-4"
@@ -346,6 +372,17 @@
           </div>
         </div>
 
+        <div
+          v-else-if="currentTab === 'Photos'"
+          class="space-y-3"
+        >
+          <AzurePhotosPanel
+            :project-id="String(form.projectId || projectStore.currentProjectId || '')"
+            entity-type="System"
+            :entity-id="isNew ? '' : String(form.id || (form as any)._id || id)"
+            :access="photosAccess"
+          />
+        </div>
         <div
           v-else-if="currentTab === 'Checklists'"
           class="space-y-3"
@@ -1015,7 +1052,8 @@ import { useRoute, useRouter } from 'vue-router'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import Modal from '../../components/Modal.vue'
 import ChecklistPanel from '../../components/ChecklistPanel.vue'
-import { canAnswerChecklist, checklistAccess } from '../../utils/checklistAccess'
+import AzurePhotosPanel from '../../components/photos/AzurePhotosPanel.vue'
+import { canAnswerChecklist, checklistAccess, photoAccess } from '../../utils/checklistAccess'
 import FunctionalTestsPanel from '../../components/FunctionalTestsPanel.vue'
 import IssuesTable from '../../components/IssuesTable.vue'
 import IssueForm from '../../components/IssueForm.vue'
@@ -1046,7 +1084,7 @@ const saving = ref(false)
 const error = ref<string>('')
 
 // tabs state (match EquipmentEdit pattern)
-const tabs = ['Info', 'Checklists', 'FPT', 'Issues', 'Equipment', 'Meta', 'Settings', 'Logs'] as const
+const tabs = ['Info', 'Photos', 'Checklists', 'FPT', 'Issues', 'Equipment', 'Meta', 'Settings', 'Logs'] as const
 type TabKey = (typeof tabs)[number]
 const currentTab = ref<TabKey>('Info')
 const tabIndex = computed(() => Math.max(0, tabs.indexOf(currentTab.value)))
@@ -1134,6 +1172,7 @@ const checklists = computed<any[]>({
 
 const checklistsAccess = computed(() => checklistAccess(projectStore.currentProject, authStore.user, 'systems.checklists.update'))
 const canSaveChecklists = computed(() => checklistsAccess.value.canEdit || checklists.value.some((s: any) => canAnswerChecklist(checklistsAccess.value, s)))
+const photosAccess = computed(() => photoAccess(projectStore.currentProject, authStore.user, 'systems', checklists.value))
 const functionalTests = computed<any[]>({
   get() {
     const ft: any = (form.value as any).functionalTests
