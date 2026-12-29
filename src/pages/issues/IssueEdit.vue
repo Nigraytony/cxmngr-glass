@@ -991,6 +991,7 @@
               entity-type="Issue"
               :entity-id="id"
               :disabled="isClosed"
+              :access="sharedPhotoAccess(projectStore.currentProject, auth.user, 'issues')"
               :max-count="16"
               :max-bytes="256 * 1024"
               :concurrency="3"
@@ -1530,6 +1531,7 @@ import OprItemPicker from '../../components/OprItemPicker.vue'
 import OprLinkVerification from '../../components/OprLinkVerification.vue'
 import Comments from '../../components/Comments.vue'
 import { canInProject } from '../../utils/projectRole'
+import { sharedPhotoAccess } from '../../utils/checklistAccess'
 import { commentsAfterSave, commentsForSave } from '../../utils/issueComments'
 import Modal from '../../components/Modal.vue'
 import Spinner from '../../components/Spinner.vue'
@@ -2931,7 +2933,9 @@ watch(
     if (next === prev) return
     if (!isDisablingStatusKey(next)) return
     void persistStatusFromDropdown(next, prev)
-  }
+  },
+  // At once, while `loaded` still tells the status of an issue being opened from a change made here.
+  { flush: 'sync' }
 )
 
 async function persistClosedStatus(next: boolean, prev: boolean) {

@@ -268,7 +268,8 @@ const ui = useUiStore()
 const documents = useDocumentsStore()
 const auth = useAuthStore()
 const { canAdd: canAddDocuments, canDelete } = useDocumentAccess()
-const canAdd = computed(() => canAddDocuments.value || Boolean(props.access?.canAdd))
+// `access` gives nothing on a disabled (closed) record; the API refuses it too.
+const canAdd = computed(() => canAddDocuments.value || Boolean(props.access?.canAdd && !props.disabled))
 function mayDelete(p: any) {
   return canDelete.value || Boolean(p.__local) || Boolean(props.access && canChangePhoto(props.access, auth.user, p.createdBy))
 }

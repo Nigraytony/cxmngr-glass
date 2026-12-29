@@ -510,7 +510,8 @@ describe('Role permissions', function () {
       try {
         await model('system').updateMany({ projectId }, { $set: { 'checklists.$[].responsible': 'Engineer' } }) // earlier tests' systems too
         await setMember(manager, role, base)
-        assert.strictEqual((await folder(null, 'Photos')).status, 403, 'answers no checklist')
+        await setMember(manager, role, ['systems.read'])
+        assert.strictEqual((await folder(null, 'Photos')).status, 403, 'may add photos to nothing')
         await model('system').updateOne({ _id: mine._id }, { $set: { 'checklists.0.responsible': role } })
 
         const photos = (await folder(null, 'Photos')).body.folder
@@ -538,6 +539,78 @@ describe('Role permissions', function () {
         assert.deepStrictEqual([await remove(ownersFile), await remove(elsewhere), await remove(ownFile)], [403, 403, 200])
         await setMember(manager, 'TAB Contractor', ['systems.read', 'systems.update'])
         assert.strictEqual(await remove(ownersFile), 200)
+      } finally {
+        global.fetch = realFetch
+        for (const [k, v] of before) {
+          if (v === undefined) delete process.env[k]
+          else process.env[k] = v
+        }
+      }
+    })
+
+    it('of issues and activities can be added by everyone on the team who can open them', async () => {
+      const settings = {
+        DOCS_BLOB_CONTAINER: 'test',
+        AZURE_STORAGE_CONNECTION_STRING: `DefaultEndpointsProtocol=https;AccountName=test;AccountKey=${Buffer.from('test').toString('base64')};EndpointSuffix=core.windows.net`,
+      }
+      const before = Object.keys(settings).map((k) => [k, process.env[k]])
+      Object.assign(process.env, settings)
+      const realFetch = global.fetch
+      const docs = `/api/projects/${projectId}/docs`
+      const folder = (parentId, name, who = manager) => call('post', `${docs}/folders`, { parentId, name }, who)
+      const upload = async (folderId, who = manager) => (await call('post', `${docs}/files/request-upload`, { folderId, filename: `${Math.random()}.png`, contentType: 'image/png', sizeBytes: 5 }, who)).status
+      const file = (createdBy, folderId) => model('docFile').create({ orgId: projectId, projectId, folderId, originalName: `${Math.random()}.png`, contentType: 'image/png', sizeBytes: 5, status: 'ready', blobName: 'b', createdBy, updatedBy: createdBy })
+      const remove = async (f, who = manager) => (await call('delete', `${docs}/files/${f._id}`, {}, who)).status
+      const roles = require('../config/standardTeamRoles')
+      try {
+        /* eslint-disable no-await-in-loop */
+        global.fetch = async () => ({ ok: true, status: 202, headers: new Map(), text: async () => '' })
+        await model('docFolder').deleteMany({ projectId, path: /^Photos/ })
+        await setMember(manager, role, base)
+        const photos = (await folder(null, 'Photos')).body.folder
+        for (const [type, kind, name, extra, shut] of [
+          ['Issue', 'issues', 'issue', { number: 9100, title: 'I', type: 'Issue', description: 'd' }, 'Closed'],
+          ['Activity', 'activities', 'activity', { name: 'A', status: 'published' }, 'draft'],
+        ]) {
+          const doc = await model(name).create({ projectId, ...extra })
+          const foreign = await model(name).create({ ...extra, projectId: otherId })
+          await setMember(manager, role, ['systems.read'])
+          assert.strictEqual((await folder(photos.id, type)).status, 403, `${type} cannot be opened`)
+          await setMember(manager, role, base)
+          const parent = (await folder(photos.id, type)).body.folder
+          const leaf = (await folder(parent.id, String(doc._id))).body.folder
+          assert.strictEqual(leaf.path, `Photos/${type}/${doc._id}`)
+          for (const bad of [String(foreign._id), projectId, 'Other']) assert.strictEqual((await folder(parent.id, bad)).status, 403, `${type} ${bad}`)
+          assert.strictEqual((await folder(leaf.id, 'Sub')).status, 403)
+          assert.strictEqual(await upload(parent.id), 403)
+          for (const r of roles) {
+            await setMember(manager, r, defaultPermissionsForRole(r))
+            assert.strictEqual(await upload(leaf.id), 201, `${type} ${r}`)
+          }
+
+          await setMember(manager, role, base)
+          assert.strictEqual(await upload(leaf.id, outsider), 403)
+          const [mine, theirs, kept] = [await file(manager.id, leaf.id), await file(owner.id, leaf.id), await file(manager.id, leaf.id)]
+          assert.deepStrictEqual([await remove(theirs), await remove(mine)], [403, 200], type)
+
+          // A closed issue is settled, and a draft activity is only for its author and the project's admins.
+          await model(name).updateOne({ _id: doc._id }, { $set: { status: shut } })
+          assert.deepStrictEqual([await upload(leaf.id), await remove(kept)], [403, 403], `${type} ${shut}`)
+          if (type === 'Activity') {
+            await model(name).updateOne({ _id: doc._id }, { $set: { createdBy: manager.id } })
+            assert.strictEqual(await upload(leaf.id), 201, 'their own draft')
+          }
+          await setMember(manager, role, [`${kind}.read`, `${kind}.update`])
+          assert.strictEqual(await remove(theirs), 200)
+
+          await model(name).updateOne({ _id: doc._id }, { $set: extra.status ? { status: extra.status } : { status: 'Open' } })
+          await setMember(manager, role, ['systems.read'])
+          assert.strictEqual(await upload(leaf.id), 403, 'cannot open the record')
+          await setMember(manager, role, base)
+          await Project.updateOne({ _id: projectId, 'team.email': manager.email }, { $set: { 'team.$.status': 'invited' } })
+          assert.strictEqual(await upload(leaf.id), 403, 'has not joined')
+        }
+        /* eslint-enable no-await-in-loop */
       } finally {
         global.fetch = realFetch
         for (const [k, v] of before) {

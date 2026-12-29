@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import http from '../../src/utils/http'
 import { useUiStore } from '../../src/stores/ui'
-import { canAnswerChecklist, canChangePhoto, checklistAccess, photoAccess } from '../../src/utils/checklistAccess'
+import { canAnswerChecklist, canChangePhoto, checklistAccess, photoAccess, sharedPhotoAccess } from '../../src/utils/checklistAccess'
 import ChecklistPanel from '../../src/components/ChecklistPanel.vue'
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({}) }))
@@ -40,6 +40,14 @@ describe('who may add photos', () => {
       expect(a).toEqual({ canAdd: true, canManage: true })
       expect(canChangePhoto(a, user, 'u2')).toBe(true)
     }
+  })
+
+  it('on issues and activities is everyone on the team', () => {
+    const shared = (team: any[], kind: 'issues' | 'activities' = 'issues') => sharedPhotoAccess({ team }, user, kind)
+    expect(shared([{ _id: 'u1', role: 'Client', permissions: ['activities.update'] }])).toEqual({ canAdd: true, canManage: false })
+    expect(shared([{ _id: 'u1', role: 'Client', permissions: ['activities.update'] }], 'activities')).toEqual({ canAdd: true, canManage: true })
+    expect(shared([{ _id: 'u1', role: 'CxA' }])).toEqual({ canAdd: true, canManage: true })
+    expect(shared([{ _id: 'u2', role: 'CxA' }])).toEqual({ canAdd: false, canManage: false })
   })
 })
 
