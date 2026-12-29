@@ -21,6 +21,11 @@ function commentsOnly(body) {
   return keys.length === 1 && keys[0] === 'comments'
 }
 
+/** Everyone on the team who can open such records (`resource`: 'issues' or 'activities'). */
+async function mayComment(user, project, resource) {
+  return isProjectMember(project, user) && hasPermission(user, project, `${resource}.read`)
+}
+
 /**
  * May this person save `body` to an issue or activity (`resource`: 'issues' or
  * 'activities')? `project` needs `_id`, `team` and `users`.
@@ -28,7 +33,7 @@ function commentsOnly(body) {
 async function saveAccess(user, project, resource, body) {
   const canEdit = await hasPermission(user, project, `${resource}.update`)
   const canSave = canEdit ||
-    (commentsOnly(body) && isProjectMember(project, user) && await hasPermission(user, project, `${resource}.read`))
+    (commentsOnly(body) && await mayComment(user, project, resource))
   return { canEdit, canSave }
 }
 
@@ -101,4 +106,4 @@ function addComments(Model, id, added) {
   return Model.findByIdAndUpdate(id, { $push: { comments: { $each: added } } }, { new: true, runValidators: true })
 }
 
-module.exports = { commentsOnly, saveAccess, planComments, addComments }
+module.exports = { commentsOnly, mayComment, saveAccess, planComments, addComments }

@@ -1158,6 +1158,7 @@
                       entity-type="Issue"
                       :entity-id="String(issue.id)"
                       :disabled="isClosedRow(issue)"
+                      :access="sharedPhotoAccess(projectStore.currentProject, authStore.user, 'issues')"
                       :max-count="16"
                       :max-bytes="256 * 1024"
                       :concurrency="3"
@@ -1759,6 +1760,7 @@ import type { IssuesAnalytics } from '../../components/charts/IssuesListCharts.v
 import BulkAutoTagModal from '../../components/BulkAutoTagModal.vue'
 import Comments from '../../components/Comments.vue'
 import { canInProject } from '../../utils/projectRole'
+import { sharedPhotoAccess } from '../../utils/checklistAccess'
 import { commentsAfterSave, commentsForSave } from '../../utils/issueComments'
 import AzurePhotosPanel from '../../components/photos/AzurePhotosPanel.vue'
 import { useUiStore } from '../../stores/ui'

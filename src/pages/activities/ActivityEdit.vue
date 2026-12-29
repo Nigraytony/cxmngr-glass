@@ -1028,6 +1028,7 @@
               :project-id="azureProjectId"
               entity-type="Activity"
               :entity-id="id"
+              :access="sharedPhotoAccess(projectStore.currentProject, auth.user, 'activities')"
               :max-count="16"
               :max-bytes="256 * 1024"
               :concurrency="3"
@@ -2525,6 +2526,7 @@ import AzurePhotosPanel from '../../components/photos/AzurePhotosPanel.vue'
 import { useUiStore } from '../../stores/ui'
 import Comments from '../../components/Comments.vue'
 import { canInProject } from '../../utils/projectRole'
+import { sharedPhotoAccess } from '../../utils/checklistAccess'
 import { useAuthStore } from '../../stores/auth'
 import { confirm as inlineConfirm } from '../../utils/confirm'
 import IssuesTable from '../../components/IssuesTable.vue'

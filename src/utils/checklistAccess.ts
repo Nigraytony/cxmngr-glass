@@ -47,6 +47,12 @@ export function photoAccess(project: any, user: any, kind: 'equipment' | 'system
   return { canManage, canAdd: canManage || access.canEdit || checklists.some((s) => canAnswerChecklist(access, s)) }
 }
 
+/** Photos of an issue or activity: whoever may edit it, and everyone on the team who can open it. */
+export function sharedPhotoAccess(project: any, user: any, kind: 'issues' | 'activities'): PhotoAccess {
+  const canManage = canInProject(project, user, `${kind}.update`)
+  return { canManage, canAdd: canManage || Boolean(findTeamMember(project, user)) }
+}
+
 /** `addedBy` is the id stored with the photo. */
 export function canChangePhoto(access: PhotoAccess, user: any, addedBy: unknown): boolean {
   const me = String(user?._id || user?.id || '')

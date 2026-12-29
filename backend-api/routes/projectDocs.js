@@ -13,6 +13,8 @@ const Project = require('../models/project')
 const DocFolder = require('../models/docFolder')
 const DocFile = require('../models/docFile')
 const System = require('../models/system')
+const Issue = require('../models/issue')
+const Activity = require('../models/activity')
 const { validateFolderName, validateFilename } = require('../utils/docsValidation')
 const { generateBlobSasUrl, blobExists, deleteBlob, diagnoseStorageConfig } = require('../utils/blobSas')
 const { getDocsAllowedContentTypes, getDocsMaxSizeBytes } = require('../config/docs')
@@ -20,7 +22,8 @@ const { rateLimit } = require('../middleware/rateLimit')
 const { docFolderLabels } = require('../utils/docFolderLabels')
 const { isOfficeDoc, convertOfficeDocToPdfBlob } = require('../utils/docsPreview')
 const { isGlobalAdmin, isProjectMember } = require('../utils/projectMembership')
-const { photoAccess, addedBy } = require('../utils/photoAccess')
+const { photoAccess, sharedPhotoAccess, addedBy } = require('../utils/photoAccess')
+const { mayComment } = require('../utils/comments')
 
 function asString(v) {
   return typeof v === 'string' ? v : (v == null ? '' : String(v))
@@ -98,11 +101,37 @@ async function requireDocsProjectAccess(req, res, next) {
   }
 }
 
-const SYSTEM_PHOTOS = /^Photos\/System\/([0-9a-f]{24})$/
+const RECORD_PHOTOS = /^Photos\/(System|Issue|Activity)\/([0-9a-f]{24})$/
+
+/** What someone may do with one record's photos: 'all', 'own' or ''. */
+async function recordPhotoAccess(user, project, type, id) {
+  const where = { _id: id, projectId: project._id }
+  if (type === 'System') {
+    const system = await System.findOne(where).select('checklists.responsible').lean()
+    return system ? photoAccess(user, project, 'systems', system) : ''
+  }
+  const [Model, kind] = type === 'Issue' ? [Issue, 'issues'] : [Activity, 'activities']
+  const record = await Model.findOne(where).select('status createdBy').lean()
+  return record ? sharedPhotoAccess(user, project, kind, record) : ''
+}
+
+/** May someone add photos to any of these at all? For the folders they share. */
+async function mayAddPhotosTo(user, project, type) {
+  if (type !== 'System') {
+    const kind = type === 'Issue' ? 'issues' : 'activities'
+    return (await mayComment(user, project, kind)) || hasPermission(user, project, `${kind}.update`)
+  }
+  const systems = await System.find({ projectId: project._id }).select('checklists.responsible').lean()
+  for (const system of systems) {
+    // eslint-disable-next-line no-await-in-loop
+    if (await photoAccess(user, project, 'systems', system)) return true
+  }
+  return false
+}
 
 /**
- * Lets someone with the documents permission through, and for a system's photos
- * also whoever answers its checklists (utils/photoAccess.js).
+ * Lets someone with the documents permission through, and for the photos of a
+ * system, issue or activity also whoever may add them (utils/photoAccess.js).
  * `folderPath(req)` gives the path of the folder being changed. Goes after
  * requireDocsProjectAccess, and after loadFile when it is about a file.
  */
@@ -114,19 +143,18 @@ function requireDocsChange(permission, folderPath) {
       const path = asString(await folderPath(req))
       const forbidden = () => res.status(403).json({ error: 'Forbidden' })
 
-      // The folders that every system's photos sit in.
-      if (folderPath === newFolderPath && (path === 'Photos' || path === 'Photos/System')) {
-        const systems = await System.find({ projectId: project._id }).select('checklists.responsible').lean()
-        for (const system of systems) {
+      // The folders that the photos of all these records sit in.
+      const shared = ['Issue', 'Activity', 'System'].filter((type) => path === 'Photos' || path === `Photos/${type}`)
+      if (folderPath === newFolderPath && shared.length) {
+        for (const type of shared) {
           // eslint-disable-next-line no-await-in-loop
-          if (await photoAccess(req.user, project, 'systems', system)) return next()
+          if (await mayAddPhotosTo(req.user, project, type)) return next()
         }
         return forbidden()
       }
 
-      const m = SYSTEM_PHOTOS.exec(path)
-      const system = m && await System.findOne({ _id: m[1], projectId: project._id }).select('checklists.responsible').lean()
-      const access = system ? await photoAccess(req.user, project, 'systems', system) : ''
+      const m = RECORD_PHOTOS.exec(path)
+      const access = m ? await recordPhotoAccess(req.user, project, m[1], m[2]) : ''
       if (access === 'all' || (access && (!req.docFile || addedBy(req.user, req.docFile.createdBy)))) return next()
       return forbidden()
     } catch (e) {
