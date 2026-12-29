@@ -247,5 +247,15 @@ describe('Record logs', function () {
       await Project.updateOne(team, { $set: { 'team.$.status': 'active' } })
       assert.strictEqual(status, 403)
     })
+
+    it('signs entries with the person who is signed in', async () => {
+      const space = await ok('post', '/api/spaces', { project: projectId, title: 'Roof', type: 'Roof' })
+      await clearProjectLogs()
+      await ok('post', `/api/projects/${projectId}/logs`, { type: 'section_created', by: 'Olive L', scope: { entity: 'equipment' } }, contractor)
+      await ok('post', `/api/projects/${projectId}/logs`, { type: 'space.delete', by: 'Olive L', message: 'Space deleted: Roof' }, contractor)
+      await ok('post', `/api/spaces/${space._id}/logs`, { type: 'attributes.update', by: 'Someone else' })
+      assert.deepStrictEqual((await projectLogs(owner)).map((l) => [l.type, l.by]), [['section_created', 'Carl L']])
+      assert.strictEqual((await ok('get', `/api/spaces/${space._id}/logs`))[0].by, 'Olive L')
+    })
   })
 })

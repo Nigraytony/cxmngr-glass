@@ -34,6 +34,7 @@ const { mergeAttributeKeys } = require('./templatePush')
 const { sanitizeActivityHtml } = require('./richHtml')
 const { visibleActivities } = require('./activityDrafts')
 const { logCreated, logUpdated, logDeleted } = require('./recordLog')
+const { contentFilter } = require('./recordContent')
 
 const BY_AGENT = { agent: true }
 
@@ -944,6 +945,12 @@ async function editContent(input, { projectId, access }, apply) {
   }
 }
 
+/** An equipment item or system without the checklists or tests this person may not see. */
+async function seenBy(access, kind, record) {
+  if (!access) return record
+  return (await contentFilter(access.user, access.project, kind, access.can))(record)
+}
+
 async function readContent(input, projectId, read) {
   const t = resolveContentTarget(input)
   if (t.error) return { success: false, error: t.error }
@@ -1220,11 +1227,13 @@ async function executeTool(toolName, toolInput, context) {
       }
       case 'get_equipment': {
         if (!input.id || !isObjectId(input.id)) return { success: false, error: 'Valid id is required' }
-        const item = await Equipment.findOne({ _id: input.id, projectId }).lean()
-        if (!item) return { success: false, error: 'Equipment not found in this project' }
+        const found = await Equipment.findOne({ _id: input.id, projectId }).lean()
+        if (!found) return { success: false, error: 'Equipment not found in this project' }
+        const item = await seenBy(context.access, 'equipment', found)
         return {
           success: true,
           record: pickFields(item, ['_id', 'tag', 'title', 'type', 'system', 'status', 'location', 'spaceId', 'template', 'description']),
+          ...(item.hiddenContent ? { hiddenFromThisPerson: item.hiddenContent } : {}),
           content: content.contentCounts(item),
           outline: content.contentOutline(item),
         }
@@ -1270,7 +1279,7 @@ async function executeTool(toolName, toolInput, context) {
         if (mergedAttrs) fields.attributes = mergedAttrs
         const updated = await Equipment.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
         await logUpdated('equipment', existing, updated, by, BY_AGENT)
-        return { success: true, record: updated }
+        return { success: true, record: await seenBy(context.access, 'equipment', updated) }
       }
       case 'create_equipment_from_template': {
         if (!input.templateId || !isObjectId(input.templateId)) return { success: false, error: 'Valid templateId is required' }
@@ -1565,7 +1574,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.description !== undefined) fields.description = str(input.description, 2000)
         const updated = await System.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
         await logUpdated('systems', existing, updated, by, BY_AGENT)
-        return { success: true, record: updated }
+        return { success: true, record: await seenBy(context.access, 'systems', updated) }
       }
       case 'delete_system': {
         if (!input.id || !isObjectId(input.id)) return { success: false, error: 'Valid id is required' }

@@ -35,7 +35,7 @@ function tryNormalizeJson(value, maxBytes) {
   }
 }
 
-function normalizeLogEvent(input, { byFallback, maxBytes = 50_000 } = {}) {
+function normalizeLogEvent(input, { user, maxBytes = 50_000 } = {}) {
   const raw = (input && typeof input === 'object') ? input : {}
 
   const type = clampString(raw.type, 80)
@@ -44,7 +44,8 @@ function normalizeLogEvent(input, { byFallback, maxBytes = 50_000 } = {}) {
   const out = { type }
   out.ts = normalizeDate(raw.ts)
 
-  const by = clampString(raw.by, 160) || clampString(byFallback, 160)
+  // Who is signed in, not who the request says.
+  const by = clampString(user, 160)
   if (by) out.by = by
 
   const message = clampString(raw.message, 500) || clampString(raw.msg, 500)

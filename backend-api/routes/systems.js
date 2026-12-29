@@ -15,6 +15,7 @@ const { requireBodyField, requireObjectIdBody, requireObjectIdParam, isObjectId 
 const { checklistProgress } = require('../utils/checklistProgress');
 const { cascadeSystem } = require('../utils/cascadeDelete');
 const { deleteEntityMedia } = require('../utils/entityMedia');
+const { contentFilter } = require('../utils/recordContent');
 const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog');
 
 function asStr(v, { maxLen = 2000 } = {}) {
@@ -195,6 +196,12 @@ async function loadSystemProjectId(req, res, next) {
   }
 }
 
+/** A system as this person may see it. */
+async function systemFor(user, system) {
+  const project = await Project.findById(system.projectId).select('team').lean();
+  return (await contentFilter(user, project, 'systems'))(system);
+}
+
 // List systems for a project
 router.get(
   '/project/:projectId',
@@ -231,7 +238,8 @@ router.get(
         .sort({ updatedAt: -1, _id: -1 })
         .lean();
 
-      return res.status(200).json(items);
+      const project = await Project.findById(projectId).select('team').lean();
+      return res.status(200).json(items.map(await contentFilter(req.user, project, 'systems')));
     } catch (err) {
       console.error('[systems] list error', err && (err.stack || err.message || err));
       return res.status(500).json({ error: 'Failed to load systems' });
@@ -269,7 +277,7 @@ router.get(
       const id = String(req.params.id);
       const sys = await System.findById(id).lean();
       if (!sys) return res.status(404).json({ error: 'System not found' });
-      return res.status(200).json(sys);
+      return res.status(200).json(await systemFor(req.user, sys));
     } catch (err) {
       console.error('[systems] get error', err && (err.stack || err.message || err));
       return res.status(500).json({ error: 'Failed to load system' });
@@ -469,7 +477,7 @@ router.patch(
 
       if (!updated) return res.status(404).json({ error: 'System not found' });
       await logUpdated('systems', before, updated, req.user);
-      return res.status(200).json(updated);
+      return res.status(200).json(await systemFor(req.user, updated));
     } catch (err) {
       console.error('[systems] update error', err && (err.stack || err.message || err));
       return res.status(400).json({ error: err && err.message ? String(err.message) : 'Failed to update system' });
