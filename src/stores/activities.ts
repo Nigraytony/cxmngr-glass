@@ -23,8 +23,8 @@ export interface Activity {
   type?: string
   status?: 'draft' | 'published' | 'completed'
   createdBy?: string
-  startDate?: string
-  endDate?: string
+  startDate?: string | null
+  endDate?: string | null
   projectId: string
   issues?: string[]
   issuesCount?: number

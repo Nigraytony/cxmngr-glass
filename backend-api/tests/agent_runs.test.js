@@ -29,6 +29,11 @@ describe('Background Agent runs', function () {
 
   const call = (method, path, body, t = token) => withCsrf(request(app)[method](path)).set('Authorization', `Bearer ${t}`).send(body)
   const send = (message) => call('post', '/api/agent/chat', { projectId, message })
+  const upload = (message, ...files) => {
+    const r = withCsrf(request(app).post('/api/agent/chat')).set('Authorization', `Bearer ${token}`).field('projectId', projectId).field('message', message)
+    files.forEach(([name, data, contentType]) => r.attach('files', data, { filename: name, contentType }))
+    return r
+  }
   const poll = (id) => call('get', `/api/agent/runs/${id}?projectId=${projectId}`)
   const history = async () => (await call('get', `/api/agent/history?projectId=${projectId}`)).body
   async function until(check, what) {
@@ -207,6 +212,65 @@ describe('Background Agent runs', function () {
     await runs._internals.sweep()
     assert.match((await ended(String(looping._id))).message, /kept being interrupted/)
     assert.strictEqual(sent.length, 0)
+  })
+
+  describe('attached files', function () {
+    const AgentFile = require('../models/agentFile')
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.7 '), Buffer.alloc(2.5 * 1024 * 1024, 7)]) // three pieces
+    const filesIn = (i) => sent[i].contents.flatMap((c, at) => c.parts.filter((p) => p.inlineData).map((p) => ({ at, ...p.inlineData })))
+    beforeEach(() => AgentFile.deleteMany({}))
+
+    it('are still there when the person answers, and give way to newer ones', async () => {
+      turns = [say('I found 3 rooms. Shall I go ahead?'), say('Done.'), say('Read the new one.')]
+      await ended((await upload('Read this', ['plan.pdf', pdf, 'application/pdf'], ['notes.txt', Buffer.from('Room 101'), 'text/plain'])).body.run.id)
+      assert.strictEqual(await AgentFile.countDocuments({}), 4)
+      await ended((await send('Go ahead')).body.run.id)
+      const [file, ...more] = filesIn(1)
+      assert.strictEqual(more.length, 0)
+      assert.strictEqual(file.at, 0) // with the message it came with
+      assert.strictEqual(file.mimeType, 'application/pdf')
+      assert(Buffer.from(file.data, 'base64').equals(pdf))
+      assert.match(JSON.stringify(sent[1].contents[0]), /Room 101/)
+
+      await ended((await upload('And this', ['b.png', Buffer.from('png'), 'image/png'])).body.run.id)
+      assert.deepStrictEqual(filesIn(2).map((f) => f.mimeType), ['image/png'])
+    })
+
+    it('are not shown to a teammate, and drop out after a while', async () => {
+      turns = [say('Read it.'), say('Hello.')]
+      await ended((await upload('Read this', ['plan.pdf', pdf, 'application/pdf'])).body.run.id)
+      await AgentFile.updateMany({}, { $set: { userId: new mongoose.Types.ObjectId() } })
+      await ended((await send('What did it say?')).body.run.id)
+      assert.strictEqual(filesIn(1).length, 0)
+
+      await AgentFile.updateMany({}, { $set: { userId: ownerId } })
+      await Message.insertMany(Array.from({ length: 10 }, (_, i) => ({ projectId, role: i % 2 ? 'assistant' : 'user', content: `m${i}` })))
+      turns = [say('Which file?')]
+      await ended((await send('And now?')).body.run.id)
+      assert.strictEqual(filesIn(2).length, 0)
+    })
+
+    it('are dropped when the model could not take them', async () => {
+      turns = [{ status: 400, error: { message: 'The document has no pages.' } }, say('Hello.')]
+      const { id } = (await upload('Read this', ['bad.pdf', Buffer.from('x'), 'application/pdf'])).body.run
+      assert.strictEqual((await ended(id)).status, 'failed')
+      const next = await ended((await send('Hello?')).body.run.id)
+      assert.strictEqual(next.status, 'done')
+      assert.strictEqual(filesIn(sent.length - 1).length, 0)
+    })
+
+    it('follow a job to another server', async () => {
+      const wait = held(say('never sent'))
+      turns = [wait]
+      const { id } = (await upload('Read this', ['plan.pdf', pdf, 'application/pdf'])).body.run
+      await wait.reached
+      await runs.shutdown()
+      runs._internals.reset()
+      turns = [say('Read it on the new server.')]
+      await runs._internals.sweep()
+      assert.strictEqual((await ended(id)).message, 'Read it on the new server.')
+      assert(Buffer.from(filesIn(1)[0].data, 'base64').equals(pdf))
+    })
   })
 
   it('honours a stop requested while no server had the job', async () => {

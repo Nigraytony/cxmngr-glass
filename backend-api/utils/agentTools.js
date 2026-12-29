@@ -11,7 +11,6 @@
  */
 
 const crypto = require('crypto')
-const sanitizeHtml = require('sanitize-html')
 
 const Task = require('../models/task')
 const { taskStatuses } = require('../models/task')
@@ -32,6 +31,7 @@ const System = require('../models/system')
 const { checklistWriteProblem } = require('./checklistAccess')
 const content = require('./agentContent')
 const { mergeAttributeKeys } = require('./templatePush')
+const { sanitizeActivityHtml } = require('./richHtml')
 
 function isObjectId(v) {
   return /^[a-f\d]{24}$/i.test(String(v || ''))
@@ -39,6 +39,36 @@ function isObjectId(v) {
 
 function str(v, max) {
   return String(v || '').slice(0, max)
+}
+
+const NO_DATE_RE = /^(?:tbd|t\.b\.d\.?|none|null|n\/a)$/i
+
+/**
+ * Read date inputs into `{ field: Date | null }`. A field that is missing or
+ * blank is left out; "TBD" gives null. Throws when a value isn't a date.
+ */
+function readDates(input, fields) {
+  const out = {}
+  for (const field of fields) {
+    const raw = String(input[field] == null ? '' : input[field]).trim()
+    if (!raw) continue
+    const date = NO_DATE_RE.test(raw) ? null : new Date(raw)
+    if (date && Number.isNaN(date.getTime())) {
+      throw new Error(`${field} must be a date like 2026-04-20, not "${raw.slice(0, 60)}". Leave it out when the date isn't known, and put the timing in the description.`)
+    }
+    out[field] = date
+  }
+  return out
+}
+
+// The website shows task dates in local time, so midnight UTC would read as the
+// day before in America. Midday is the same day everywhere.
+function readTaskDates(input) {
+  const dates = readDates(input, ['start', 'end'])
+  for (const d of Object.values(dates)) {
+    if (d && d.getTime() % 86_400_000 === 0) d.setUTCHours(12)
+  }
+  return dates
 }
 
 // Upsert attribute entries by case-insensitive key match. Returns null if
@@ -66,19 +96,6 @@ function mergeAttributes(existing, incoming) {
   return out
 }
 
-// Same allow-list the /api/activities POST/PATCH routes use, mirrored here
-// because the agent's executor writes via Mongoose directly and skips the
-// route middleware. Keep the two in sync if either side widens its policy.
-function sanitizeRichHtml(html) {
-  return sanitizeHtml(String(html || ''), {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(['h1', 'h2', 'h3', 'img']),
-    allowedAttributes: {
-      a: ['href', 'name', 'target'],
-      img: ['src', 'alt'],
-    },
-  })
-}
-
 // Resolve a plain-text `description` and/or a rich `descriptionHtml` into
 // the single descriptionHtml string the Activity model stores. Plain text
 // is wrapped in <p> tags so the editor renders it cleanly. Returns
@@ -86,7 +103,7 @@ function sanitizeRichHtml(html) {
 // current value untouched in update paths).
 function resolveDescriptionHtml(input) {
   if (input && typeof input.descriptionHtml === 'string') {
-    return sanitizeRichHtml(input.descriptionHtml)
+    return sanitizeActivityHtml(input.descriptionHtml)
   }
   if (input && typeof input.description === 'string') {
     const text = input.description.trim()
@@ -95,7 +112,7 @@ function resolveDescriptionHtml(input) {
       .split(/\n{2,}/)
       .map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br/>')}</p>`)
       .join('')
-    return sanitizeRichHtml(html)
+    return sanitizeActivityHtml(html)
   }
   return undefined
 }
@@ -225,8 +242,8 @@ const TOOLS = [
       description: { type: 'string', description: 'Task description' },
       status: { type: 'string', enum: taskStatusesPublic, description: `Status. One of: ${taskStatusesPublic.join(', ')}. Defaults to Not Started.` },
       wbs: { type: 'string', description: 'WBS code (e.g., 1.1, 2.3.1)' },
-      start: { type: 'string', description: 'Start date in ISO 8601 format (e.g., 2026-04-20)' },
-      end: { type: 'string', description: 'Due/end date in ISO 8601 format' },
+      start: { type: 'string', description: 'Start date in ISO 8601 format (e.g., 2026-04-20). Leave out when it is not known: the task then has no date.' },
+      end: { type: 'string', description: 'Due/end date in ISO 8601 format. Leave out when it is not known.' },
     },
     required: ['name'],
   },
@@ -239,8 +256,8 @@ const TOOLS = [
       description: { type: 'string', description: 'New description' },
       status: { type: 'string', enum: taskStatusesPublic, description: `New status. One of: ${taskStatusesPublic.join(', ')}.` },
       wbs: { type: 'string', description: 'New WBS code' },
-      start: { type: 'string', description: 'New start date (ISO 8601)' },
-      end: { type: 'string', description: 'New due/end date (ISO 8601)' },
+      start: { type: 'string', description: 'New start date (ISO 8601), or "TBD" to remove it' },
+      end: { type: 'string', description: 'New due/end date (ISO 8601), or "TBD" to remove it' },
     },
     required: ['id'],
   },
@@ -280,8 +297,8 @@ const TOOLS = [
       name: { type: 'string', description: 'Activity name (required)' },
       type: { type: 'string', enum: activityTypes, description: `Activity type. One of: ${activityTypes.join(', ')}. Defaults to Site Visit Review.` },
       status: { type: 'string', enum: activityStatuses, description: `Status. One of: ${activityStatuses.join(', ')} (lowercase). Defaults to draft.` },
-      startDate: { type: 'string', description: 'Start date (ISO 8601)' },
-      endDate: { type: 'string', description: 'End date (ISO 8601)' },
+      startDate: { type: 'string', description: 'Start date (ISO 8601). Leave out when it is not known: the activity then has no date.' },
+      endDate: { type: 'string', description: 'End date (ISO 8601). Leave out when it is not known; it defaults to the start date.' },
       location: { type: 'string', description: 'Location or venue' },
       description: { type: 'string', description: 'Plain-text description. Will be wrapped in paragraphs and saved as rich-text HTML.' },
       descriptionHtml: { type: 'string', description: 'Rich-text description as HTML (e.g., <p>, <ul>, <strong>, <a>). Use this when you need formatting; otherwise pass description. The HTML is sanitised before save.' },
@@ -296,8 +313,8 @@ const TOOLS = [
       name: { type: 'string', description: 'New name' },
       type: { type: 'string', enum: activityTypes, description: `New type. One of: ${activityTypes.join(', ')}.` },
       status: { type: 'string', enum: activityStatuses, description: `New status. One of: ${activityStatuses.join(', ')} (lowercase).` },
-      startDate: { type: 'string', description: 'New start date (ISO 8601)' },
-      endDate: { type: 'string', description: 'New end date (ISO 8601)' },
+      startDate: { type: 'string', description: 'New start date (ISO 8601), or "TBD" to remove it' },
+      endDate: { type: 'string', description: 'New end date (ISO 8601), or "TBD" to remove it' },
       location: { type: 'string', description: 'New location' },
       description: { type: 'string', description: 'New plain-text description. Will be wrapped in paragraphs and saved as rich-text HTML, replacing the existing description.' },
       descriptionHtml: { type: 'string', description: 'New rich-text description as HTML, replacing the existing description. The HTML is sanitised before save. Prefer this when formatting matters.' },
@@ -1077,15 +1094,17 @@ async function executeTool(toolName, toolInput, context) {
       }
       case 'create_task': {
         if (!input.name) return { success: false, error: 'name is required' }
-        const task = await Task.create({
+        const dates = readTaskDates(input)
+        const task = new Task({
           projectId,
           name: str(input.name, 200),
           description: str(input.description, 5000),
           status: input.status || 'Not Started',
           wbs: input.wbs ? str(input.wbs, 20) : undefined,
-          start: input.start ? new Date(input.start) : undefined,
-          end: input.end ? new Date(input.end) : undefined,
+          ...dates,
         })
+        task.$locals.undated = !dates.start
+        await task.save()
         return { success: true, record: task.toObject() }
       }
       case 'update_task': {
@@ -1097,8 +1116,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.description !== undefined) fields.description = str(input.description, 5000)
         if (input.status) fields.status = input.status
         if (input.wbs) fields.wbs = str(input.wbs, 20)
-        if (input.start) fields.start = new Date(input.start)
-        if (input.end) fields.end = new Date(input.end)
+        Object.assign(fields, readTaskDates(input))
         const updated = await Task.findByIdAndUpdate(input.id, { $set: fields }, { new: true }).lean()
         return { success: true, record: updated }
       }
@@ -1127,13 +1145,16 @@ async function executeTool(toolName, toolInput, context) {
       }
       case 'create_activity': {
         if (!input.name) return { success: false, error: 'name is required' }
+        const { startDate = null, endDate = startDate } = readDates(input, ['startDate', 'endDate'])
         const doc = {
           projectId,
           name: str(input.name, 200),
-          type: str(input.type || 'General', 100),
-          status: input.status || 'Not Started',
-          startDate: input.startDate ? new Date(input.startDate) : new Date(),
-          endDate: input.endDate ? new Date(input.endDate) : new Date(),
+          type: str(input.type || 'Site Visit Review', 100),
+          status: str(input.status || 'draft', 40).toLowerCase(),
+          startDate,
+          endDate,
+          // Only its author and the project's admins see a draft.
+          createdBy: (context.access && context.access.user && context.access.user._id) || null,
           location: str(input.location, 200),
         }
         const html = resolveDescriptionHtml(input)
@@ -1149,8 +1170,7 @@ async function executeTool(toolName, toolInput, context) {
         if (input.name) fields.name = str(input.name, 200)
         if (input.type) fields.type = str(input.type, 100)
         if (input.status) fields.status = input.status
-        if (input.startDate) fields.startDate = new Date(input.startDate)
-        if (input.endDate) fields.endDate = new Date(input.endDate)
+        Object.assign(fields, readDates(input, ['startDate', 'endDate']))
         if (input.location !== undefined) fields.location = str(input.location, 200)
         const html = resolveDescriptionHtml(input)
         if (html !== undefined) fields.descriptionHtml = html

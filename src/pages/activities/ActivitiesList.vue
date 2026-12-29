@@ -720,7 +720,7 @@
                 </span>
               </div>
               <div class="text-xs text-white/60">
-                Start: {{ fmt(a.startDate) }} · End: {{ fmt(a.endDate) }}
+                Start: {{ fmt(a.startDate) || '—' }} · End: {{ fmt(a.endDate) || '—' }}
               </div>
               <div class="text-xs text-white/60 mt-1">
                 Location: {{ spaceLabel(a) }}
@@ -995,7 +995,7 @@ const hasActiveFilters = computed(() => {
 })
 
 function monthKeyFromActivity(a: any): string {
-  const raw = a?.startDate || a?.start || a?.createdAt || null
+  const raw = a?.startDate || a?.start || null
   if (!raw) return 'Unspecified'
   const t = new Date(raw).getTime()
   if (!Number.isFinite(t)) return 'Unspecified'

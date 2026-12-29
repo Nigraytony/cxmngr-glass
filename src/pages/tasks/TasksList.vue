@@ -2208,7 +2208,7 @@ function toIsoDate(d) {
 // progress fill and label. We style invalid bars transparent via CSS.
 function toFrappeTask(t) {
   if (!t || !t._id) return null
-  const startIso = toIsoDate(startVal(t))
+  const startIso = toIsoDate(startVal(t) || endVal(t))
   const endIsoRaw = toIsoDate(endVal(t) || startVal(t))
   const hasDates = Boolean(startIso && endIsoRaw)
   const isMilestone = hasDates && startIso === endIsoRaw
