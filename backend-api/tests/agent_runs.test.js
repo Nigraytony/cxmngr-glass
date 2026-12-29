@@ -314,7 +314,9 @@ describe('Background Agent runs', function () {
     let member, memberId
 
     const setRole = async (role, permissions) => {
-      await Project.updateOne({ _id: projectId }, { $pull: { team: { email: 'member@example.com' } } })
+      // In one step: someone taken off the team, even briefly, can't follow the job.
+      const changed = await Project.updateOne({ _id: projectId, 'team.email': 'member@example.com' }, { $set: { 'team.$.role': role, 'team.$.permissions': permissions } })
+      if (changed.matchedCount) return
       await Project.updateOne({ _id: projectId }, { $push: { team: { _id: memberId, email: 'member@example.com', firstName: 'M', lastName: 'E', role, permissions, status: 'active' } } })
     }
     const ask = async (message) => {
