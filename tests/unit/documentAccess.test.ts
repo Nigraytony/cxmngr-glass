@@ -9,7 +9,7 @@ import { useProjectStore } from '../../src/stores/project'
 
 const file = { id: 'f1', originalName: 'a.png', contentType: 'image/png', sizeBytes: 5, status: 'ready' }
 
-async function open(panel: any, role: string, hasFolder: boolean) {
+async function open(panel: any, role: string, hasFolder: boolean, extra: any = {}) {
   useAuthStore().$patch({ user: { _id: 'u1', email: 'm@example.com' } } as any)
   const project = { id: 'p1', _id: 'p1', team: [{ _id: 'u1', role, permissions: ['issues.read'] }] }
   useProjectStore().$patch({ currentProjectId: 'p1', projects: [project], currentProject: project } as any)
@@ -21,7 +21,7 @@ async function open(panel: any, role: string, hasFolder: boolean) {
   docs.fetchFiles = vi.fn(async (_p: string, id: string) => { docs.files = (id ? [file] : []) as any })
   docs.getPreviewUrl = vi.fn(async () => ({ previewUrl: 'x' })) as any
   docs.files = [{ ...file, id: 'other', originalName: 'another-record.png' }] as any
-  const w = mount(panel, { props: { projectId: 'p1', entityType: 'Issue', entityId: 'i1' }, global: { stubs: { Modal: true } } })
+  const w = mount(panel, { props: { projectId: 'p1', entityType: 'Issue', entityId: 'i1', ...extra }, global: { stubs: { Modal: true } } })
   await flushPromises()
   return { html: w.html(), docs }
 }
@@ -45,5 +45,23 @@ describe.each([['photos', AzurePhotosPanel], ['attachments', AzureAttachmentsPan
     const { html } = await open(panel, 'CxA', true)
     expect(html).toMatch(/Upload/)
     expect(html).toMatch(/Delete/)
+  })
+})
+
+describe('the photos of a system', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+  const role = 'Mechanical Contractor'
+
+  it('can be added by whoever answers its checklists, who may remove only their own', async () => {
+    for (const [createdBy, removable] of [['u1', true], ['u2', false]] as const) {
+      setActivePinia(createPinia())
+      Object.assign(file, { createdBy })
+      const { html } = await open(AzurePhotosPanel, role, true, { access: { canAdd: true, canManage: false } })
+      expect(html).toMatch(/Upload/)
+      expect(html.includes('Delete photo')).toBe(removable)
+    }
+    setActivePinia(createPinia())
+    const { html } = await open(AzurePhotosPanel, role, true, { access: { canAdd: false, canManage: false } })
+    expect(html).not.toMatch(/Upload|Delete/)
   })
 })

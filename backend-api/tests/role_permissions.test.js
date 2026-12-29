@@ -441,6 +441,113 @@ describe('Role permissions', function () {
     }
   })
 
+  describe('photos', () => {
+    const png = Buffer.from('iVBORw0KGgo=', 'base64')
+    const checklists = (responsible) => [{ number: 1, title: 'S', responsible, questions: [{ number: 1, question_text: 'Q', answer: null }] }]
+    const role = 'Mechanical Contractor'
+    const base = defaultPermissionsForRole(role)
+
+    it('of equipment can be added by whoever answers a checklist on it, who may change only their own', async () => {
+      const make = (responsible) => model('equipment').create({ projectId, tag: `P${Math.random()}`, title: 'E', type: 'T', checklists: checklists(responsible) })
+      const doc = await make(role)
+      const url = `/api/equipment/${doc._id}/photos`
+      const add = (who, path = url, files = 1) => {
+        const r = withCsrf(request(app).post(path)).set('Authorization', `Bearer ${who.token}`)
+        for (let i = 0; i < files; i++) r.attach('photos', png, { filename: `${i}.png`, contentType: 'image/png' })
+        return r
+      }
+      const stored = async () => (await model('equipment').findById(doc._id).lean())
+      await setMember(manager, role, base)
+
+      assert.strictEqual((await add(owner)).status, 200)
+      const { __v } = await stored()
+      const mineAdded = await add(manager)
+      assert.strictEqual(mineAdded.status, 200)
+      assert.strictEqual(mineAdded.body.photos.length, 2)
+      const [theirs, mine] = (await stored()).photos
+      assert.strictEqual(String(mine.uploadedBy), manager.id)
+
+      assert.strictEqual((await call('patch', `${url}/1`, { caption: 'Mine' }, manager)).status, 200)
+      assert.strictEqual((await call('patch', `${url}/0`, { caption: 'Forged' }, manager)).status, 403)
+      assert.strictEqual((await call('delete', `${url}/0`, {}, manager)).status, 403)
+      assert.strictEqual((await call('delete', `${url}/1?photoId=${theirs._id}`, {}, manager)).status, 403)
+      assert.strictEqual((await stored()).__v, __v, 'a photo must not make open pages out of date')
+      assert.deepStrictEqual((await stored()).photos.map((p) => p.caption), ['', 'Mine'])
+
+      // The id decides, even when the position is out of date.
+      assert.strictEqual((await call('delete', `${url}/0?photoId=${mine._id}`, {}, manager)).status, 200)
+      assert.strictEqual((await call('delete', `${url}/0?photoId=${mine._id}`, {}, owner)).status, 404)
+      assert.deepStrictEqual((await stored()).photos.map((p) => String(p._id)), [String(theirs._id)])
+
+      // Together, uploads that arrive at once keep to the limit.
+      const results = await Promise.all([add(manager, url, 8), add(manager, url, 8)])
+      assert.deepStrictEqual(results.map((r) => r.status).sort(), [200, 400])
+      assert.strictEqual((await stored()).photos.length, 9)
+
+      const other = await make('Electrical Contractor')
+      assert.strictEqual((await add(manager, `/api/equipment/${other._id}/photos`)).status, 403)
+      assert.strictEqual((await add(outsider)).status, 403)
+      await setMember(manager, 'TAB Contractor', ['equipment.read'])
+      assert.strictEqual((await add(manager)).status, 403)
+      await setMember(manager, 'TAB Contractor', ['equipment.read', 'equipment.update'])
+      assert.strictEqual((await call('delete', `${url}/0`, {}, manager)).status, 200)
+    })
+
+    it('of a system follow the same rule, and open nothing else in Documents', async () => {
+      const settings = {
+        DOCS_BLOB_CONTAINER: 'test',
+        AZURE_STORAGE_CONNECTION_STRING: `DefaultEndpointsProtocol=https;AccountName=test;AccountKey=${Buffer.from('test').toString('base64')};EndpointSuffix=core.windows.net`,
+      }
+      const before = Object.keys(settings).map((k) => [k, process.env[k]])
+      Object.assign(process.env, settings)
+      const realFetch = global.fetch
+      const docs = `/api/projects/${projectId}/docs`
+      const [mine, other] = await Promise.all([role, 'Electrical Contractor'].map((r) => model('system').create({ projectId, tag: `Y${Math.random()}`, name: 'S', type: 'T', checklists: checklists(r) })))
+      const folder = (parentId, name, who = manager) => call('post', `${docs}/folders`, { parentId, name }, who)
+      const upload = (folderId, who = manager) => call('post', `${docs}/files/request-upload`, { folderId, filename: 'a.png', contentType: 'image/png', sizeBytes: 5 }, who)
+      const file = (createdBy, folderId) => model('docFile').create({ orgId: projectId, projectId, folderId, originalName: `${Math.random()}.png`, contentType: 'image/png', sizeBytes: 5, status: 'ready', blobName: 'b', createdBy, updatedBy: createdBy })
+      const remove = async (f, who = manager) => (await call('delete', `${docs}/files/${f._id}`, {}, who)).status
+      try {
+        await model('system').updateMany({ projectId }, { $set: { 'checklists.$[].responsible': 'Engineer' } }) // earlier tests' systems too
+        await setMember(manager, role, base)
+        assert.strictEqual((await folder(null, 'Photos')).status, 403, 'answers no checklist')
+        await model('system').updateOne({ _id: mine._id }, { $set: { 'checklists.0.responsible': role } })
+
+        const photos = (await folder(null, 'Photos')).body.folder
+        const systems = (await folder(photos.id, 'System')).body.folder
+        const leaf = (await folder(systems.id, String(mine._id))).body.folder
+        assert.strictEqual(leaf.path, `Photos/System/${mine._id}`)
+        for (const [parent, name] of [[systems.id, String(other._id)], [systems.id, 'Other'], [leaf.id, 'Sub'], [photos.id, 'Equipment'], [null, 'Drawings'], [null, 'System']]) {
+          assert.strictEqual((await folder(parent, name)).status, 403, name)
+        }
+        const theirLeaf = (await folder(systems.id, String(other._id), owner)).body.folder
+
+        const asked = await upload(leaf.id)
+        assert.strictEqual(asked.status, 201, JSON.stringify(asked.body))
+        for (const id of [theirLeaf.id, systems.id, photos.id]) assert.strictEqual((await upload(id)).status, 403)
+        assert.strictEqual((await upload(leaf.id, outsider)).status, 403)
+
+        const [ownFile, ownersFile, elsewhere] = [await file(manager.id, leaf.id), await file(owner.id, leaf.id), await file(manager.id, theirLeaf.id)]
+        const listed = (await call('get', `${docs}/files?folderId=${leaf.id}`, undefined, manager)).body.files
+        assert.deepStrictEqual(listed.map((f) => f.createdBy).sort(), [manager.id, owner.id].sort())
+        assert.strictEqual((await call('patch', `${docs}/files/${ownFile._id}`, { filename: 'x.png' }, manager)).status, 403)
+        assert.strictEqual((await call('post', `${docs}/files/${ownersFile._id}/complete`, {}, manager)).status, 403)
+        assert.strictEqual((await call('post', `${docs}/files/${ownFile._id}/complete`, {}, manager)).status, 200)
+        // Nothing may reach real storage from here on.
+        global.fetch = async () => ({ ok: true, status: 202, headers: new Map(), text: async () => '' })
+        assert.deepStrictEqual([await remove(ownersFile), await remove(elsewhere), await remove(ownFile)], [403, 403, 200])
+        await setMember(manager, 'TAB Contractor', ['systems.read', 'systems.update'])
+        assert.strictEqual(await remove(ownersFile), 200)
+      } finally {
+        global.fetch = realFetch
+        for (const [k, v] of before) {
+          if (v === undefined) delete process.env[k]
+          else process.env[k] = v
+        }
+      }
+    })
+  })
+
   it('lets people manage the reports they saved, and editors all of them', async () => {
     const base = `/api/projects/${projectId}/report-definitions`
     const mine = (await call('post', base, { entity: 'issues', name: 'Mine', definition: {} }, client)).body._id
