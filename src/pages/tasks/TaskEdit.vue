@@ -28,6 +28,15 @@
         >
           Settings
         </button>
+        <button
+          v-if="id !== 'new'"
+          type="button"
+          class="px-3 py-1.5 rounded-lg border text-sm"
+          :class="activeTab === 'logs' ? 'bg-white/10 border-white/20 text-white' : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/8'"
+          @click="activeTab = 'logs'"
+        >
+          Logs
+        </button>
         <RouterLink
           v-if="isOprTask"
           to="/app/opr"
@@ -375,7 +384,7 @@
       </div>
 
       <div
-        v-else
+        v-else-if="activeTab === 'settings'"
         class="space-y-3"
       >
         <label class="block text-white/70 text-sm">Linked Activity</label>
@@ -396,6 +405,13 @@
           </div>
         </div>
       </div>
+
+      <RecordLogs
+        v-else
+        resource="tasks"
+        :record-id="id"
+        title="Task logs"
+      />
 
       <div class="flex justify-start gap-2 mt-3">
         <RouterLink
@@ -433,6 +449,7 @@
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
+import RecordLogs from '../../components/RecordLogs.vue'
 import { http } from '../../utils/http'
 import { useProjectStore } from '../../stores/project'
 import { useActivitiesStore } from '../../stores/activities'
@@ -474,7 +491,7 @@ function makeBlankTask() {
 	const task = ref(makeBlankTask())
 	const saving = ref(false)
 	const linkedActivityName = ref('')
-	const activeTab = ref('info') // info | expenses | settings
+	const activeTab = ref('info') // info | expenses | settings | logs
 const billRateInput = ref(ui.tasksBillRate || 0)
 const tagInput = ref('')
 const suggestingTaskTags = ref(false)

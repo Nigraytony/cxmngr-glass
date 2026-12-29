@@ -41,6 +41,8 @@ const templateSchema = new mongoose.Schema({
   labels: { type: String, required: false },
   tags: { type: [String], default: [] },
   metadata: { type: String, required: false },
+  // What happened to it (utils/recordLog.js); left out unless asked for
+  logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 });

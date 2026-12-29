@@ -65,7 +65,7 @@ const equipmentSchema = new mongoose.Schema({
     tags: { type: [String], default: [] },
     metadata: { type: String, required: false },
     // Equipment-level audit logs (flexible schema)
-    logs: [{ type: mongoose.Schema.Types.Mixed, default: [] }],
+    logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false }, // only the logs routes load these
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
 });

@@ -33,6 +33,8 @@ const taskSchema = new mongoose.Schema({
     tags: { type: [String], default: [] },
     activityId: { type: String, default: null },
     deleted: { type: Boolean, default: false },
+    // What happened to it (utils/recordLog.js); left out unless asked for
+    logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
 }, { timestamps: true });
 
 // Ensure sensible defaults for dates on save. A task known to have no date yet

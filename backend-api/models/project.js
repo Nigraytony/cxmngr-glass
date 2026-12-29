@@ -89,7 +89,7 @@ const projectSchema = new mongoose.Schema({
   // If unset, the UI falls back to the global default list in src/lists.js.
   teamRoleOptions: [{ type: String }],
   // Project-level audit logs (flexible schema)
-  logs: [{ type: mongoose.Schema.Types.Mixed, default: [] }],
+  logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false }, // only the logs routes load these
   // Active flag for project (soft delete / enable/disable)
   isActive: { type: Boolean, default: true },
   // Support soft-delete and a simple status enum for frontend display

@@ -46,7 +46,7 @@ const spaceSchema = new mongoose.Schema({
   tags: { type: [String], default: [] },
   metaData: { type: String, required: false },
   // Space-level audit logs (flexible schema)
-  logs: [{ type: mongoose.Schema.Types.Mixed, default: [] }],
+  logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false }, // only the logs routes load these
   createdAt: { type: Date, default: Date.now, required: false},
   updatedAt: { type: Date, default: Date.now, required: false },
 });

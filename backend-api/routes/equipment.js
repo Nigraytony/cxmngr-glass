@@ -31,6 +31,7 @@ const sanitizeHtml = require('sanitize-html');
 const XLSX = require('xlsx')
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs } = require('../utils/recordLog')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
 router.param('id', (req, res, next, value) => {
@@ -386,6 +387,7 @@ router.post(
 
     const equipment = new Equipment(payload);
     await equipment.save();
+    await logCreated('equipment', equipment, req.user)
 
     // Add equipment to the corresponding project
     // const project = await Project.findById(equipment.projectId);
@@ -433,27 +435,7 @@ function normalizeMixedJsonArray(value) {
 
 // Equipment logs: append and read
 // GET /api/equipment/:id/logs?limit=200&type=section_created
-router.get('/:id/logs', auth, requireObjectIdParam('id'), loadEquipmentProjectId, requireFeature('equipment'), requirePermission('equipment.read', { projectParam: 'projectId' }), async (req, res) => {
-  try {
-    const id = req.params.id
-    const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 200))
-    const type = req.query.type ? String(req.query.type) : null
-    const equipment = await Equipment.findById(id).select('logs').lean()
-    if (!equipment) return res.status(404).send({ error: 'Equipment not found' })
-    let logs = Array.isArray(equipment.logs) ? equipment.logs.slice() : []
-    if (type) logs = logs.filter((e) => e && e.type === type)
-    logs.sort((a, b) => {
-      const ta = a && a.ts ? new Date(a.ts).getTime() : 0
-      const tb = b && b.ts ? new Date(b.ts).getTime() : 0
-      return tb - ta
-    })
-    logs = logs.slice(0, limit)
-    return res.status(200).send(logs)
-  } catch (err) {
-    console.error('get equipment logs error', err)
-    return res.status(500).send({ error: 'Failed to load logs' })
-  }
-})
+router.get('/:id/logs', auth, requireObjectIdParam('id'), loadEquipmentProjectId, requireFeature('equipment'), requirePermission('equipment.read', { projectParam: 'projectId' }), readLogs('equipment'))
 
 // POST /api/equipment/:id/logs -> append one log event
 router.post('/:id/logs', auth, requireObjectIdParam('id'), loadEquipmentProjectId, requireFeature('equipment'), requirePermission('equipment.update', { projectParam: 'projectId' }), requireActiveProject, async (req, res) => {
@@ -462,6 +444,7 @@ router.post('/:id/logs', auth, requireObjectIdParam('id'), loadEquipmentProjectI
     const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
     const event = normalizeLogEvent(req.body, { byFallback })
     if (!event) return res.status(400).send({ error: 'type is required' })
+    if (isServerEntry(event)) return res.status(201).send({ ok: true })
     const updated = await Equipment.findByIdAndUpdate(
       id,
       { $push: { logs: { $each: [event], $slice: -5000 } }, $set: { updatedAt: new Date() } },
@@ -1478,6 +1461,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, r
     );
     if (result.notFound) return res.status(404).send();
     if (result.conflict) return sendConflict(res, result.current);
+    await logUpdated('equipment', equipment, result.updated, req.user)
     res.status(200).send(toPlainEquipment(result.updated));
   } catch (error) {
     console.error('[equipment] update error', error && (error.stack || error.message || error))
@@ -1639,6 +1623,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), loadEquipmentProjectId, 
       console.warn('[equipment.delete] cascade failed', cascadeErr && cascadeErr.message ? cascadeErr.message : cascadeErr);
     }
 
+    await logDeleted('equipment', equipment, req.user)
     res.status(200).send(toPlainEquipment(equipment));
   } catch (error) {
     console.error('[equipment] report error', error && (error.stack || error.message || error))

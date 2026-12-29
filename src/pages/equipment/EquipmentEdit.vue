@@ -1819,7 +1819,6 @@ import { generateEquipmentPdf, EQUIPMENT_REPORT_SECTIONS } from '../../utils/equ
 import { deliverPdfBytes, openDeliveryWindow, reportFileName } from '../../reports/core/deliver'
 import { defaultReportSettings, normalizeReportSettings, type ReportSettings } from '../../reports/core/settings'
 import ReportSettingsDialog from '../../reports/components/ReportSettingsDialog.vue'
-import { buildEquipmentLogDetails } from '../../utils/equipmentLogDiff'
 
 const route = useRoute()
 const router = useRouter()
@@ -3010,7 +3009,6 @@ async function persistComponents(): Promise<boolean> {
       return out
     })
     const saved: any = await equipmentStore.updateFields(eid, { components: payloadList } as any)
-    appendLog('component.update', 'Components updated', { count: payloadList.length })
     // Apply server response, but only if no newer local edit landed while we were
     // waiting — otherwise the dirty flag will trigger another save that captures it.
     if (saved && Array.isArray(saved.components) && !componentsSaveDirty) {
@@ -3590,7 +3588,6 @@ async function persistFunctionalTests(tests: any[]) {
     await equipmentStore.updateFields(eid, { functionalTests: tests } as any)
     const fresh = await equipmentStore.fetchOne(eid)
     if (fresh) form.value = { ...fresh }
-    appendLog('fpt.save', 'Functional tests saved', { count: Array.isArray(tests) ? tests.length : undefined })
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to save functional tests')
   }
@@ -3671,7 +3668,6 @@ async function persistChecklists(sections: any[]) {
     // Keep local form state and checklist panel in place.
     const f: any = form.value
     f.checklists = Array.isArray(sections) ? sections : []
-    appendLog('checklist.save', 'Checklist saved', { sections: Array.isArray(sections) ? sections.length : undefined })
     ui.showSuccess('Checklists saved')
   } catch (e: any) {
     ui.showError(e?.response?.data?.error || e?.message || 'Failed to save checklist')
@@ -3752,19 +3748,12 @@ async function save() {
   if (!form.value.id) form.value.id = (form.value as any)._id || id.value
   if (!form.value.id) return
   try {
-    const before = JSON.parse(JSON.stringify(form.value || {}))
-    ;(form.value as any).tags = normalizeTags((form.value as any).tags)
+    (form.value as any).tags = normalizeTags((form.value as any).tags)
     // Issue links are saved on their own when they are added or removed.
     const payload: any = { ...form.value }
     delete payload.issues
-    const saved = await equipmentStore.update(payload as Equipment & { id: string })
+    await equipmentStore.update(payload as Equipment & { id: string })
     ui.showSuccess('Equipment saved')
-    appendLog('equipment.save', 'Equipment saved', {
-      tag: form.value.tag || '',
-      status: form.value.status,
-      spaceId: (form.value as any).spaceId || null,
-      details: buildEquipmentLogDetails(before, saved)
-    })
   } catch (e) {
     console.error(e)
     ui.showError('Failed to save equipment')
@@ -3782,7 +3771,6 @@ async function onDelete() {
     variant: 'danger'
   })
   if (!confirmed) return
-  appendLog('equipment.delete', 'Equipment deleted', { id: id.value })
   await equipmentStore.remove(id.value)
   ui.showSuccess('Equipment deleted')
   goBack()

@@ -21,6 +21,13 @@
       Loading logs...
     </div>
     <div
+      v-else-if="error"
+      class="text-rose-200"
+      role="alert"
+    >
+      {{ error }}
+    </div>
+    <div
       v-else-if="!logs?.length"
       class="text-white/60"
     >
@@ -52,7 +59,15 @@
           v-if="isOpen(idx, l)"
           class="mt-2 text-xs text-white/70 space-y-1"
         >
-          <div v-if="l.details">
+          <template v-if="changesOf(l).length">
+            <div
+              v-for="c in changesOf(l)"
+              :key="c.field"
+            >
+              {{ describeChange(c) }}
+            </div>
+          </template>
+          <div v-else-if="l.details">
             {{ typeof l.details === 'string' ? l.details : JSON.stringify(l.details) }}
           </div>
           <div v-else-if="l.meta">
@@ -69,6 +84,7 @@ defineProps<{
   title?: string
   logs?: Array<any>
   loading?: boolean
+  error?: string
 }>()
 defineEmits(['refresh'])
 
@@ -78,6 +94,17 @@ const openMap = ref<Record<string, boolean>>({})
 function formatDateTime(d?: any) {
   if (!d) return ''
   try { return new Date(d).toLocaleString() } catch (e) { return String(d) }
+}
+
+type Change = { field: string; from?: string; to?: string }
+function changesOf(l: any): Change[] {
+  return Array.isArray(l?.details?.changes) ? l.details.changes : []
+}
+function describeChange({ field, from, to }: Change) {
+  const name = field.replace(/([A-Z])/g, ' $1').toLowerCase()
+  if (from === to) return `${name}: edited`
+  if (!from) return `${name}: set to ${to}`
+  return to ? `${name}: ${from} → ${to}` : `${name}: cleared (was ${from})`
 }
 
 function keyFor(idx: number, l: any) {

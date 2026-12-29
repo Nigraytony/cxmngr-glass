@@ -320,7 +320,7 @@ export const useProjectStore = defineStore('project', () => {
       }
     } catch (e) { /* ignore */ }
     try {
-      await appendProjectLog(String(newProject.id || (newProject as any)._id), { type: 'create', message: `Project created: ${newProject.name || ''}`, details: newProject })
+      await appendProjectLog(String(newProject.id || (newProject as any)._id), { type: 'create', message: `Project created: ${newProject.name || ''}` })
     } catch (e) { /* non-blocking */ }
     return newProject;
   }
@@ -390,7 +390,7 @@ export const useProjectStore = defineStore('project', () => {
       }
     }
     try {
-      await appendProjectLog(String(id), { type: 'update', message: `Project updated: ${(res.data && res.data.name) || id}`, details: payload })
+      await appendProjectLog(String(id), { type: 'update', message: `Project updated: ${(res.data && res.data.name) || id}`, details: { changed: Object.keys(payload).join(', ') } })
     } catch (e) { /* non-blocking */ }
     return res.data;
   }
@@ -466,7 +466,7 @@ export const useProjectStore = defineStore('project', () => {
       } catch (e) { /* ignore */ }
       return data
     } catch (err) {
-      return { items: [], total: 0, page: 1, limit: 0, totalPages: 0 }
+      return { items: [], total: 0, page: 1, limit: 0, totalPages: 0, failed: true }
     }
   }
 

@@ -1007,12 +1007,12 @@
         >
           Settings tab coming soon.
         </div>
-        <div
+        <RecordLogs
           v-else-if="currentTab === 'Logs'"
-          class="py-12 text-center text-white/70"
-        >
-          Logs tab coming soon.
-        </div>
+          resource="systems"
+          :record-id="id"
+          title="System logs"
+        />
       </div>
     </div>
 
@@ -1058,6 +1058,7 @@ import FunctionalTestsPanel from '../../components/FunctionalTestsPanel.vue'
 import IssuesTable from '../../components/IssuesTable.vue'
 import IssueForm from '../../components/IssueForm.vue'
 import OprItemPicker from '../../components/OprItemPicker.vue'
+import RecordLogs from '../../components/RecordLogs.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useEquipmentStore } from '../../stores/equipment'
 import { useIssuesStore } from '../../stores/issues'

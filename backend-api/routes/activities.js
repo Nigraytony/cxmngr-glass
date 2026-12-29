@@ -25,6 +25,7 @@ const { applyClientId } = require('../utils/clientId')
 const { commentsOnly, saveAccess, planComments, addComments } = require('../utils/comments')
 const { resolveLinkedIssues } = require('../utils/linkedIssues')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs } = require('../utils/recordLog')
 const { seesAllDrafts } = require('../utils/activityDrafts')
 
 // Defensive: validate `:id` params everywhere in this router to avoid CastErrors and 500s.
@@ -252,6 +253,7 @@ router.post(
     if (!project) return res.status(404).send({ error: 'Project not found' })
     project.activities.push(activity._id);
     await project.save();
+    await logCreated('activities', activity, req.user)
 
     res.status(201).send(activity);
   } catch (error) {
@@ -843,7 +845,9 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
       try {
         const plan = planComments(activity.comments, req.body.comments, req.user, { canRemoveAny: canEdit })
         if (onlyComments && plan.added.length && !plan.altered) {
-          return res.status(200).send(await addComments(Activity, activity._id, plan.added))
+          const commented = await addComments(Activity, activity._id, plan.added)
+          await logUpdated('activities', activity, commented, req.user)
+          return res.status(200).send(commented)
         }
         // Judge other changes against the version the client saw.
         if (expectedVersion !== null && expectedVersion !== activity.__v) return sendConflict(res, activity)
@@ -860,6 +864,7 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, re
     );
     if (result.notFound) return res.status(404).send();
     if (result.conflict) return sendConflict(res, result.current);
+    await logUpdated('activities', activity, result.updated, req.user)
     res.status(200).send(result.updated);
   } catch (error) {
     console.error('[activities] update error', error && (error.stack || error.message || error))
@@ -901,6 +906,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, r
       }
     } catch (_) {}
 
+    await logDeleted('activities', activity, req.user)
     res.status(200).send(activity);
   } catch (error) {
     console.error('[activities] delete error', error && (error.stack || error.message || error))
@@ -910,27 +916,7 @@ router.delete('/:id', auth, requireObjectIdParam('id'), loadActivityProjectId, r
 
 // Activity logs: append and read
 // GET /api/activities/:id/logs?limit=200&type=section_created
-router.get('/:id/logs', auth, requireObjectIdParam('id'), loadActivityProjectId, requireFeature('activities'), requireActivitiesRead, async (req, res) => {
-  try {
-    const id = req.params.id
-    const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 200))
-    const type = req.query.type ? String(req.query.type) : null
-    const activity = await Activity.findById(id).select('logs').lean()
-    if (!activity) return res.status(404).send({ error: 'Activity not found' })
-    let logs = Array.isArray(activity.logs) ? activity.logs.slice() : []
-    if (type) logs = logs.filter((e) => e && e.type === type)
-    logs.sort((a, b) => {
-      const ta = a && a.ts ? new Date(a.ts).getTime() : 0
-      const tb = b && b.ts ? new Date(b.ts).getTime() : 0
-      return tb - ta
-    })
-    logs = logs.slice(0, limit)
-    return res.status(200).send(logs)
-  } catch (err) {
-    console.error('get activity logs error', err)
-    return res.status(500).send({ error: 'Failed to load logs' })
-  }
-})
+router.get('/:id/logs', auth, requireObjectIdParam('id'), loadActivityProjectId, requireFeature('activities'), requireActivitiesRead, readLogs('activities', { canView: canViewActivity }))
 
 // POST /api/activities/:id/logs -> append one log event
 router.post('/:id/logs', auth, requireObjectIdParam('id'), loadActivityProjectId, requireFeature('activities'), async (req, res) => {
@@ -941,6 +927,7 @@ router.post('/:id/logs', auth, requireObjectIdParam('id'), loadActivityProjectId
     const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
     const event = normalizeLogEvent(req.body, { byFallback })
     if (!event) return res.status(400).send({ error: 'type is required' })
+    if (isServerEntry(event)) return res.status(201).send({ ok: true })
     const updated = await Activity.findByIdAndUpdate(
       id,
       { $push: { logs: { $each: [event], $slice: -5000 } }, $set: { updatedAt: new Date() } },

@@ -33,6 +33,8 @@ const systemSchema = new mongoose.Schema({
     },
   ],
   metadata: { type: mongoose.Schema.Types.Mixed, default: null },
+  // What happened to it (utils/recordLog.js); left out unless asked for
+  logs: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
 }, { timestamps: true });
 
 systemSchema.index({ projectId: 1 })

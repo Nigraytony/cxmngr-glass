@@ -27,6 +27,7 @@ const { isObjectId, requireObjectIdParam } = require('../middleware/validate')
 const sanitizeHtml = require('sanitize-html')
 const { buildSafeRegex } = require('../utils/search')
 const { normalizeLogEvent } = require('../utils/logEvent')
+const { isServerProjectEntry, newestFirst, visibleProjectLogs } = require('../utils/recordLog')
 const plans = require('../config/plans')
 const standardTeamRoles = require('../config/standardTeamRoles')
 const { ensureDefaultProjectRoleTemplates } = require('../utils/defaultProjectRoleTemplates')
@@ -1493,17 +1494,10 @@ router.get('/:id/logs', auth, requireObjectIdParam('id'), requireProjectMember, 
     const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 50))
     const page = Math.max(1, Number(req.query.page) || 1)
     const type = req.query.type ? String(req.query.type) : null
-    const project = await Project.findById(id).select('logs').lean()
+    const project = await Project.findById(id).select('logs team users').lean()
     if (!project) return res.status(404).send({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).send({ error: 'Forbidden' })
-    let logs = Array.isArray(project.logs) ? project.logs.slice() : []
-    if (type) logs = logs.filter((e) => e && e.type === type)
-    // Sort by ts descending; if missing ts, treat as 0
-    logs.sort((a, b) => {
-      const ta = a && a.ts ? new Date(a.ts).getTime() : 0
-      const tb = b && b.ts ? new Date(b.ts).getTime() : 0
-      return tb - ta
-    })
+    const logs = await visibleProjectLogs(newestFirst(project.logs, { type }), req.user, project)
     const total = logs.length
     const totalPages = Math.max(1, Math.ceil(total / limit))
     const start = (page - 1) * limit
@@ -1525,6 +1519,10 @@ router.post('/:id/logs', auth, requireObjectIdParam('id'), requireProjectMember,
     const byFallback = req.user ? ([req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.email || String(req.user._id || req.user.id)) : null
     const event = normalizeLogEvent(req.body, { byFallback })
     if (!event) return res.status(400).send({ error: 'type is required' })
+    // The checklist and test panels name the kind of record here.
+    const about = req.body && req.body.scope && req.body.scope.entity
+    if (!event.entity && typeof about === 'string') event.entity = about.slice(0, 40)
+    if (isServerProjectEntry(event)) return res.status(201).send({ ok: true })
     // Cap total size to last 5000 entries
     const updated = await Project.findByIdAndUpdate(
       id,
