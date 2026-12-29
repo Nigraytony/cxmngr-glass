@@ -1,5 +1,12 @@
 <template>
-  <div class="flex flex-col h-full min-h-0">
+  <div class="relative flex flex-col h-full min-h-0">
+    <div
+      v-if="draggingFiles && aiStatus === 'ready'"
+      class="absolute inset-2 z-20 rounded-2xl border-2 border-dashed border-indigo-300/70 bg-slate-900/85 flex flex-col items-center justify-center gap-1 text-center pointer-events-none"
+    >
+      <p class="text-white font-medium">Drop files to attach them</p>
+      <p class="text-white/60 text-xs">PDF, images, Word, Excel, CSV or text · up to {{ MAX_FILES }} files, 10 MB each</p>
+    </div>
 
     <!-- Header -->
     <div class="shrink-0 px-6 py-4 border-b border-white/10 flex items-center gap-3">
@@ -262,7 +269,7 @@
           </button>
         </form>
         <p v-if="agent.running" class="text-white/50 text-[11px] mt-1.5 px-1">You can leave this page. The Agent keeps working and the result will be here when you come back.</p>
-        <p v-else class="text-white/25 text-[11px] mt-1.5 px-1">Enter to send · Shift+Enter for new line · Attach PDFs, images, Word, Excel, CSV or text</p>
+        <p v-else class="text-white/25 text-[11px] mt-1.5 px-1">Enter to send · Shift+Enter for new line · Attach or drop PDFs, images, Word, Excel, CSV or text</p>
       </div>
     </template>
 
@@ -277,6 +284,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useAgentStore } from '../../stores/agent'
 import http from '../../utils/http'
 import { confirm } from '../../utils/confirm'
+import { openedAsStartPage } from '../../utils/startPage'
 import { renderAgentMarkdown } from '../../utils/agentMarkdown'
 import AgentPlan from '../../components/agent/AgentPlan.vue'
 import AgentStepSummary from '../../components/agent/AgentStepSummary.vue'
@@ -293,6 +301,7 @@ const inputEl = ref(null)
 const fileInputEl = ref(null)
 const attachedFiles = ref([])
 const attachError = ref('')
+const draggingFiles = ref(false)
 const aiStatus = ref('loading') // 'loading' | 'ready' | 'unavailable'
 const unavailableReason = ref('')
 const modelName = ref('')
@@ -390,6 +399,10 @@ function planHeading(msg) {
 function onFileChange(e) {
   const picked = Array.from(e.target.files || [])
   e.target.value = '' // allow re-selecting the same file
+  addFiles(picked)
+}
+
+function addFiles(picked) {
   attachError.value = ''
   for (const f of picked) {
     if (attachedFiles.value.length >= MAX_FILES) { attachError.value = `Max ${MAX_FILES} files per message.`; break }
@@ -400,6 +413,32 @@ function onFileChange(e) {
     attachedFiles.value.push(f)
   }
 }
+
+// Files can be dropped anywhere in the window: a near miss would otherwise make
+// the browser open the file in place of the app.
+const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files')
+
+function onDragOver(e) {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  draggingFiles.value = true
+}
+
+function onDragLeave(e) {
+  if (!e.relatedTarget) draggingFiles.value = false // left the window
+}
+
+function onDrop(e) {
+  draggingFiles.value = false
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  if (aiStatus.value !== 'ready') return
+  if (agent.sending) { attachError.value = 'Wait for the Agent to finish before attaching files.'; return }
+  addFiles(Array.from(e.dataTransfer.files))
+  inputEl.value?.focus()
+}
+
+const dropEvents = { dragover: onDragOver, dragleave: onDragLeave, drop: onDrop }
 
 function removeFile(i) {
   attachedFiles.value.splice(i, 1)
@@ -476,9 +515,17 @@ function onReplyClick(e) {
 // ---------------------------------------------------------------------------
 
 watch(currentProjectId, async (pid) => {
-  if (!pid) { aiStatus.value = 'unavailable'; return }
-  agent.clear()
-  await checkAiStatus()
+  if (pid) {
+    agent.clear()
+    await checkAiStatus()
+  } else {
+    aiStatus.value = 'unavailable'
+  }
+  // Opened as the start page, but this project has no Agent.
+  if (aiStatus.value === 'unavailable' && route.name === 'agent' && openedAsStartPage()) {
+    router.replace({ name: 'dashboard' })
+    return
+  }
   if (aiStatus.value === 'ready') {
     await agent.loadHistory(pid)
     await scrollToBottom()
@@ -496,9 +543,13 @@ watch(() => agent.messages[agent.messages.length - 1], async () => {
 })
 
 // Stop polling; the job itself carries on and is picked up again on return.
-onBeforeUnmount(() => agent.clear())
+onBeforeUnmount(() => {
+  agent.clear()
+  for (const [name, fn] of Object.entries(dropEvents)) window.removeEventListener(name, fn)
+})
 
 onMounted(() => {
+  for (const [name, fn] of Object.entries(dropEvents)) window.addEventListener(name, fn)
   // Handoff from the setup walkthrough: pre-fill the draft so the user can review
   // before running it (we deliberately don't auto-send).
   const handoff = String(route.query?.prompt || '').trim()

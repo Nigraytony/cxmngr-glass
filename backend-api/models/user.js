@@ -43,6 +43,8 @@ const userSchema = new mongoose.Schema({
       equipmentListChartsDefault: { type: Boolean, required: false },
       issuesListChartsDefault: { type: Boolean, required: false },
       tasksListChartsDefault: { type: Boolean, required: false },
+      // The page the app opens on (src/utils/startPage.ts)
+      startPage: { type: String, enum: ['dashboard', 'agent'], required: false },
     },
   },
   social_media: {

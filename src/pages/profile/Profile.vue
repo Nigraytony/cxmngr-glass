@@ -770,6 +770,27 @@
             </p>
             <div class="rounded-md p-3 bg-white/6 border border-white/10">
               <div class="mb-4">
+                <label
+                  for="start-page"
+                  class="block text-white/80 mb-1"
+                >Start page</label>
+                <select
+                  id="start-page"
+                  v-model="local.contact.ui.startPage"
+                  class="w-40 rounded-lg p-2 bg-white/5 border border-white/10 text-white"
+                >
+                  <option value="dashboard">
+                    Dashboard
+                  </option>
+                  <option value="agent">
+                    Agent
+                  </option>
+                </select>
+                <p class="text-sm text-white/60 mt-2">
+                  Where you land when you open the app, sign in or switch projects. Projects without the Agent open on the Dashboard.
+                </p>
+              </div>
+              <div class="mb-4">
                 <div class="text-sm text-white/70 mb-2">
                   Default views
                 </div>
@@ -893,6 +914,16 @@
                   This preference will be used as the default page size on list pages.
                 </p>
               </div>
+              <div class="mt-4 text-right">
+                <button
+                  type="button"
+                  :disabled="saving"
+                  class="px-4 py-2 rounded-md bg-white/20 hover:bg-white/30 disabled:opacity-50"
+                  @click="save"
+                >
+                  Save settings
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -976,6 +1007,7 @@ const local = reactive({
       equipmentListChartsDefault: false,
       issuesListChartsDefault: false,
       tasksListChartsDefault: false,
+      startPage: 'dashboard',
     },
   },
   social_media: {
@@ -1123,7 +1155,7 @@ function applyUserToLocal(u) {
   local.contact.avatar = u.contact?.avatar || ''
   local.contact.signature = u.contact?.signature || { title: '', person: '', block: '' }
   local.contact.perPage = u.contact?.perPage || null
-  local.contact.ui = { equipmentListChartsDefault: false, issuesListChartsDefault: false, tasksListChartsDefault: false, ...(u.contact?.ui || {}) }
+  local.contact.ui = { equipmentListChartsDefault: false, issuesListChartsDefault: false, tasksListChartsDefault: false, startPage: 'dashboard', ...(u.contact?.ui || {}) }
   local.social_media = u.social_media || { linkedin: '', x: '', github: '' }
   local.avatar = u.avatar || u.contact?.avatar || ''
 }
@@ -1249,7 +1281,7 @@ function reset() {
   local.contact.address = auth.user?.contact?.address || { street: '', city: '', state: '', zip: '', country: '', taxId: '' }
   local.contact.bio = auth.user?.contact?.bio || ''
   local.contact.avatar = auth.user?.contact?.avatar || ''
-  local.contact.ui = { equipmentListChartsDefault: false, issuesListChartsDefault: false, tasksListChartsDefault: false, ...(auth.user?.contact?.ui || {}) }
+  local.contact.ui = { equipmentListChartsDefault: false, issuesListChartsDefault: false, tasksListChartsDefault: false, startPage: 'dashboard', ...(auth.user?.contact?.ui || {}) }
   local.contact.signature = auth.user?.contact?.signature || { title: '', person: '', block: '' }
   local.contact.perPage = auth.user?.contact?.perPage || null
   local.social_media.linkedin = auth.user?.social_media?.linkedin || ''

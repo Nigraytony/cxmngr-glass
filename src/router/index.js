@@ -1,9 +1,10 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, START_LOCATION } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useProjectStore } from '../stores/project'
 import { useUiStore } from '../stores/ui'
 import http from '../utils/http'
 import { INVITATIONS_ROUTE, rememberInviteToken } from '../utils/inviteLink'
+import { isFreshVisit, startLocation } from '../utils/startPage'
 
 const Login = () => import('../pages/auth/Login.vue')
 const Register = () => import('../pages/auth/Register.vue')
@@ -199,7 +200,7 @@ function redirectUrlForCanonicalAppHost(to) {
   return `https://${CANONICAL_APP_HOST}${to.fullPath}`
 }
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   // Bounce to the canonical app host BEFORE any auth/gating logic runs.
   // Using location.replace so the browser actually navigates to the new
   // origin (the SPA can't move you across hostnames on its own).
@@ -226,7 +227,12 @@ router.beforeEach(async (to) => {
     if (auth.isAuthenticated) return INVITATIONS_ROUTE
   }
   if (to.meta.guestOnly && auth.isAuthenticated) {
-    return { name: 'dashboard' }
+    return startLocation(auth.user)
+  }
+  // Opening the app by its plain address leads to the person's start page.
+  if (from === START_LOCATION && to.fullPath === '/app' && isFreshVisit()) {
+    const start = startLocation(auth.user)
+    if (start.name !== to.name) return start
   }
   if (to.meta.adminOnly) {
     const r = auth.user?.role

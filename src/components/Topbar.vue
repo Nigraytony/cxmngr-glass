@@ -312,6 +312,7 @@ import { useUiStore } from '../stores/ui'
 import { useInvitationsStore } from '../stores/invitations'
 // axios removed; use `http` helper instead when needed
 import http from '../utils/http'
+import { startLocation } from '../utils/startPage'
 
 const emit = defineEmits(['toggleSidebar','logout'])
 // Use auth store for current user name
@@ -528,13 +529,14 @@ async function onSelectProject(p) {
     // Switch current project in store
     if (projectId) projectStore.setCurrentProject(String(projectId))
     ui.showSuccess('Default project updated')
-    // Land on the new project's dashboard. Routes are store-driven (the
+    // Land on the person's start page in the new project. Routes are store-driven (the
     // projectId isn't in the URL), so without this the user stays on the
     // previous project's page — e.g. an equipment detail view — showing stale
     // data until they manually navigate away.
     menuOpen.value = false
-    if (router.currentRoute.value.name !== 'dashboard') {
-      router.push({ name: 'dashboard' }).catch(() => { /* ignore redundant navigation */ })
+    const start = startLocation(auth.user)
+    if (router.currentRoute.value.name !== start.name) {
+      router.push(start).catch(() => { /* ignore redundant navigation */ })
     }
   } catch (err) {
     ui.showError(err?.response?.data?.error || 'Failed to set default project')
