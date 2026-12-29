@@ -691,7 +691,7 @@
               </p>
               <div class="mt-4 flex items-center justify-between text-sm text-white/80">
                 <div>
-                  <div><span class="text-white/60">Role:</span> {{ proj.role || '—' }}</div>
+                  <div><span class="text-white/60">Role:</span> {{ proj.teamRole || '—' }}</div>
                   <div class="mt-1">
                     <span class="text-white/60">Location:</span> {{ proj.location || '—' }}
                   </div>
@@ -932,6 +932,7 @@ function normalizeProjects(arr) {
     name: p.name || p.title || '',
     client: p.client || '',
     role: p.role || '',
+    teamRole: p.teamRole || '',
     location: p.location || '',
     project_type: p.project_type || p.projectType || '',
     status: p.status || '',

@@ -548,6 +548,24 @@ describe('Role permissions', function () {
     })
   })
 
+  it('tells people their role on each project team', async () => {
+    await setMember(manager, 'Mechanical Contractor', [])
+    await User.updateOne({ _id: manager.id }, { $set: { projects: [{ _id: projectId, role: 'user', default: true }] } })
+    const login = await withCsrf(request(app).post('/api/users/login')).send({ email: manager.email, password: 'password123' })
+    const me = await call('get', '/api/users/me', undefined, manager)
+    for (const r of [login, me]) assert.deepStrictEqual(r.body.user.projects.map((p) => [p.role, p.teamRole]), [['user', 'Mechanical Contractor']])
+    await Project.updateOne({ _id: projectId, 'team.email': manager.email }, { $set: { 'team.$.status': 'invited' } })
+    assert.strictEqual((await call('get', '/api/users/me', undefined, manager)).body.user.projects[0].teamRole, undefined)
+  })
+
+  it('clears an issue\'s link to a record when it is sent as null', async () => {
+    const link = new mongoose.Types.ObjectId()
+    const issue = await model('issue').create({ projectId, number: 9001, title: 'Linked', type: 'T', description: 'd', activityId: link, systemId: link, assetId: link })
+    assert.strictEqual((await call('patch', `/api/issues/${issue._id}`, { activityId: null, systemId: null, assetId: null }, owner)).status, 200)
+    const saved = await model('issue').findById(issue._id).lean()
+    assert.deepStrictEqual([saved.activityId, saved.systemId, saved.assetId].map((v) => v || null), [null, null, null])
+  })
+
   it('lets people manage the reports they saved, and editors all of them', async () => {
     const base = `/api/projects/${projectId}/report-definitions`
     const mine = (await call('post', base, { entity: 'issues', name: 'Mine', definition: {} }, client)).body._id

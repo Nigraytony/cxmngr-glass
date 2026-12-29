@@ -21,7 +21,8 @@
         <RouterLink
           v-if="actionLabel && actionTo"
           :to="actionTo"
-          class="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-medium"
+          class="px-3 py-1.5 rounded-md border text-xs font-medium"
+          :class="variant === 'yellow' || variant === 'warning' ? 'bg-black/10 hover:bg-black/20 border-black/20 text-gray-900' : 'bg-white/15 hover:bg-white/25 border-white/20 text-white'"
           @click="onAction"
         >
           {{ actionLabel }}
@@ -82,7 +83,8 @@ const cardClasses = computed(() => {
   switch (props.variant) {
     case 'yellow':
     case 'warning':
-      return 'bg-yellow-300/18 text-yellow-900 border border-yellow-200/30'
+      // Dark on solid yellow: readable over both the dark app and the light pages
+      return 'bg-yellow-300 text-gray-900 border border-yellow-500'
     case 'success':
       // green success toast
       return 'bg-green-700/70 text-white border border-green-600/60'
@@ -99,7 +101,7 @@ const cardClasses = computed(() => {
 })
 
 const closeClass = computed(() => {
-  if (props.variant === 'yellow' || props.variant === 'warning') return 'text-yellow-900/80 hover:text-yellow-900 ml-3'
+  if (props.variant === 'yellow' || props.variant === 'warning') return 'text-gray-900/80 hover:text-gray-900 ml-3'
   return 'text-white/80 hover:text-white ml-3'
 })
 const closeLabel = computed(() => 'Close toast')

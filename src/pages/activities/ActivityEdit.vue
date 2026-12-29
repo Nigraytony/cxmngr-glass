@@ -4463,7 +4463,7 @@ async function onUnlinkIssue(issue: any) {
     try {
       const currentIssue = issuesById.value[issueId]
       if (currentIssue && String((currentIssue as any).activityId || '') === String(aid)) {
-        await issuesStore.updateIssue(issueId, { activityId: undefined })
+        await issuesStore.updateIssue(issueId, { activityId: null } as any)
       }
     } catch (e) { /* non-blocking */ }
     ui.showSuccess('Issue unlinked from activity')
