@@ -32,6 +32,7 @@ const { checklistWriteProblem } = require('./checklistAccess')
 const content = require('./agentContent')
 const { mergeAttributeKeys } = require('./templatePush')
 const { sanitizeActivityHtml } = require('./richHtml')
+const { visibleActivities } = require('./activityDrafts')
 
 function isObjectId(v) {
   return /^[a-f\d]{24}$/i.test(String(v || ''))
@@ -1050,6 +1051,11 @@ function compactForModel(toolName, result) {
 // Tool executor
 // ---------------------------------------------------------------------------
 
+// Other people's drafts don't exist for the person asking.
+function activitiesSeenBy(access) {
+  return access ? visibleActivities(access.user, access.project) : {}
+}
+
 /** How many records of each kind the project has; with `access`, only the kinds the person may see. */
 async function countRecords(projectId, access) {
   const counts = {
@@ -1058,7 +1064,7 @@ async function countRecords(projectId, access) {
     templates: () => Template.countDocuments({ projectId }),
     equipment: () => Equipment.countDocuments({ projectId }),
     tasks: () => Task.countDocuments({ projectId, deleted: { $ne: true } }),
-    activities: () => Activity.countDocuments({ projectId }),
+    activities: () => Activity.countDocuments({ projectId, ...activitiesSeenBy(access) }),
     issues: () => Issue.countDocuments({ projectId }),
   }
   const entries = await Promise.all(Object.entries(counts).map(async ([kind, count]) => (
@@ -1130,7 +1136,7 @@ async function executeTool(toolName, toolInput, context) {
 
       // ── ACTIVITIES ───────────────────────────────────────────────────
       case 'list_activities': {
-        const q = { projectId }
+        const q = { projectId, ...activitiesSeenBy(context.access) }
         if (input.type) q.type = { $regex: str(input.type, 100), $options: 'i' }
         if (input.status) q.status = input.status
         if (input.search) q.name = { $regex: str(input.search, 100), $options: 'i' }
@@ -1139,7 +1145,7 @@ async function executeTool(toolName, toolInput, context) {
       }
       case 'get_activity': {
         if (!input.id || !isObjectId(input.id)) return { success: false, error: 'Valid id is required' }
-        const item = await Activity.findOne({ _id: input.id, projectId }).lean()
+        const item = await Activity.findOne({ _id: input.id, projectId, ...activitiesSeenBy(context.access) }).lean()
         if (!item) return { success: false, error: 'Activity not found in this project' }
         return { success: true, record: item }
       }
@@ -1164,7 +1170,7 @@ async function executeTool(toolName, toolInput, context) {
       }
       case 'update_activity': {
         if (!input.id || !isObjectId(input.id)) return { success: false, error: 'Valid id is required' }
-        const existing = await Activity.findOne({ _id: input.id, projectId }).lean()
+        const existing = await Activity.findOne({ _id: input.id, projectId, ...activitiesSeenBy(context.access) }).lean()
         if (!existing) return { success: false, error: 'Activity not found in this project' }
         const fields = { updatedAt: new Date() }
         if (input.name) fields.name = str(input.name, 200)
@@ -1179,7 +1185,7 @@ async function executeTool(toolName, toolInput, context) {
       }
       case 'delete_activity': {
         if (!input.id || !isObjectId(input.id)) return { success: false, error: 'Valid id is required' }
-        const existing = await Activity.findOne({ _id: input.id, projectId }).lean()
+        const existing = await Activity.findOne({ _id: input.id, projectId, ...activitiesSeenBy(context.access) }).lean()
         if (!existing) return { success: false, error: 'Activity not found in this project' }
         await Activity.findByIdAndDelete(input.id)
         return { success: true, deleted: true, name: existing.name, id: input.id }

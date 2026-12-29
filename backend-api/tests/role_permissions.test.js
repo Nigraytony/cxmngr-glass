@@ -21,7 +21,8 @@ const ANY_MEMBER = new Set([
   'POST /api/ai/suggest-tags',
   'POST /api/assistant/chat',
   'POST /api/agent/chat', // each of the Agent's steps is checked: agent_runs.test.js
-  'POST /api/agent/runs/:runId/stop',
+  'POST /api/agent/runs/:runId/stop', // their own jobs, and their own chat
+  'DELETE /api/agent/history',
 ])
 
 function listRoutes(stack, base = '') {

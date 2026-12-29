@@ -67,7 +67,7 @@ async function sendMessage({ projectId, text, file, timeoutMs }) {
     fileBlocks: file ? [{ type: 'text', text: `--- Attached file: ${file.name} (text file) ---\n${file.text}\n--- end of ${file.name} ---` }] : [],
   })
   let timedOut = false
-  const timer = setTimeout(() => { timedOut = true; stopRun(projectId, run._id).catch(() => {}) }, timeoutMs)
+  const timer = setTimeout(() => { timedOut = true; stopRun(projectId, run._id, projectId).catch(() => {}) }, timeoutMs)
   const job = active.get(String(run._id))
   if (job) await job.finished
   clearTimeout(timer)

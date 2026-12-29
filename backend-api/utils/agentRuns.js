@@ -20,6 +20,7 @@ const Project = require('../models/project')
 const { isTruthy } = require('../middleware/validate')
 const { runAgent, newUsage } = require('./agentRunner')
 const { planAsText } = require('./agentPlan')
+const { claimOldReplies, latestMessages, pruneMessages } = require('./agentChats')
 const { saveFiles, loadFiles, loadLatestFiles, forgetFiles } = require('./agentFiles')
 const { loadAccess } = require('./agentPermissions')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('./agentPrompt')
@@ -33,7 +34,6 @@ const SWEEP_MS = 15_000
 const SHUTDOWN_WAIT_MS = 20_000
 const MAX_ATTEMPTS = 5
 const MAX_HISTORY_MESSAGES = 30 // prior messages replayed as context
-const MAX_KEPT_MESSAGES = 300 // per project
 const FILE_MESSAGES = 10 // attached files stay in the context for this many messages
 const AI_FIELDS = 'ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag'
 
@@ -96,11 +96,14 @@ function resumeNote(run) {
 }
 
 async function buildMessages(run, fileBlocks) {
-  const history = await AssistantChatMessage
-    .find({ projectId: run.projectId, createdAt: { $lte: run.createdAt }, _id: { $ne: run.userMessageId } })
-    .sort({ createdAt: -1 }).limit(MAX_HISTORY_MESSAGES).lean()
+  // Only this person's conversation: the model repeats what it reads.
+  const history = await latestMessages({
+    projectId: run.projectId,
+    userId: run.userId,
+    limit: MAX_HISTORY_MESSAGES,
+    extra: { createdAt: { $lte: run.createdAt }, _id: { $ne: run.userMessageId } },
+  })
   // Newly attached files replace earlier ones, so requests don't keep growing.
-  // Only this person's own files: a teammate may not be allowed to see them.
   const earlier = fileBlocks.length ? null : await loadLatestFiles({
     projectId: run.projectId,
     userId: run.userId,
@@ -129,26 +132,19 @@ function mine(run) {
   return { _id: run._id, worker: WORKER, status: 'running' }
 }
 
-async function prune(projectId) {
-  const count = await AssistantChatMessage.countDocuments({ projectId })
-  if (count <= MAX_KEPT_MESSAGES) return
-  const oldest = await AssistantChatMessage.find({ projectId }).sort({ createdAt: 1 }).limit(count - MAX_KEPT_MESSAGES).select('_id').lean()
-  await AssistantChatMessage.deleteMany({ _id: { $in: oldest.map((m) => m._id) } })
-}
-
 /** Save the reply to the chat history, then close the run. Safe to repeat. */
 async function finish(run, state, { status, message }) {
   if (!await AgentRun.exists(mine(run))) return
   const steps = stepsForStorage(state.steps)
   const plan = state.plan
   await AssistantChatMessage.updateOne({ _id: run.replyId }, {
-    $setOnInsert: { projectId: run.projectId, userId: null, role: 'assistant', content: message, toolResults: steps, plan, createdAt: new Date() },
+    $setOnInsert: { projectId: run.projectId, userId: run.userId, role: 'assistant', content: message, toolResults: steps, plan, createdAt: new Date() },
   }, { upsert: true })
   await AgentRun.updateOne(mine(run), {
     $set: { status, message, steps, plan, usage: state.usage, statusText: '', slot: String(run._id) },
     $inc: { rev: 1 },
   })
-  await prune(run.projectId).catch((e) => console.warn('[agent] prune failed', e && e.message))
+  await pruneMessages(run).catch((e) => console.warn('[agent] prune failed', e && e.message))
 }
 
 /** Give the job up so another server continues it straight away. */
@@ -309,7 +305,25 @@ function launch(run, fileBlocks = []) {
 // API
 // ---------------------------------------------------------------------------
 
-const BUSY = 'The Agent is already working on a request in this project. Wait for it to finish, or stop it first.'
+const BUSY = 'The Agent is already working on your request in this project. Wait for it to finish, or stop it first.'
+const BUSY_FOR_OTHERS = 'The Agent is busy with another request in this project. Try again in a few minutes.'
+
+/** The job this person has running in the project, if any. */
+function findActiveRun(projectId, userId) {
+  return userId ? AgentRun.findOne({ slot: String(projectId), userId }).lean() : null
+}
+
+/** Delete a person's conversation in a project. False while a job is running. */
+async function deleteChat(projectId, userId) {
+  if (await findActiveRun(projectId, userId)) return false
+  await claimOldReplies(projectId)
+  await Promise.all([
+    AssistantChatMessage.deleteMany({ projectId, userId }),
+    AgentRun.deleteMany({ projectId, userId, status: { $ne: 'running' } }),
+    forgetFiles({ projectId, userId }),
+  ])
+  return true
+}
 
 /** Record the user's message and start working on it. */
 async function startRun({ projectId, userId, request, displayText, fileBlocks = [] }) {
@@ -330,7 +344,7 @@ async function startRun({ projectId, userId, request, displayText, fileBlocks = 
       replyId: new mongoose.Types.ObjectId(),
     })
   } catch (e) {
-    if (e && e.code === 11000) throw new RunError(BUSY, 409, 'AGENT_BUSY')
+    if (e && e.code === 11000) throw new RunError(await findActiveRun(projectId, userId) ? BUSY : BUSY_FOR_OTHERS, 409, 'AGENT_BUSY')
     throw e
   }
   try {
@@ -349,15 +363,15 @@ async function startRun({ projectId, userId, request, displayText, fileBlocks = 
 }
 
 /** Ask a run to stop. Steps already in progress finish; no new ones start. */
-async function stopRun(projectId, runId) {
+async function stopRun(projectId, runId, userId) {
   const run = await AgentRun.findOneAndUpdate(
-    { _id: runId, projectId, status: 'running' },
+    { _id: runId, projectId, userId, status: 'running' },
     { $set: { stopRequested: true }, $inc: { rev: 1 } },
     { new: true },
   ).lean()
   const here = active.get(String(runId))
   if (run && here) here.halt('stop')
-  return run || AgentRun.findOne({ _id: runId, projectId }).lean()
+  return run || AgentRun.findOne({ _id: runId, projectId, userId }).lean()
 }
 
 function runForClient(run) {
@@ -420,6 +434,8 @@ module.exports = {
   RunError,
   startRun,
   stopRun,
+  findActiveRun,
+  deleteChat,
   runForClient,
   startWorker,
   shutdown,

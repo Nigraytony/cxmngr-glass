@@ -34,7 +34,8 @@
         <button
           v-if="agent.messages.length > 0 && !agent.sending"
           type="button"
-          title="Clear conversation"
+          title="Delete conversation"
+          aria-label="Delete conversation"
           class="text-white/40 hover:text-white/70 transition-colors"
           @click="clearConversation"
         >
@@ -96,6 +97,9 @@
             <p class="text-white/70 text-sm font-medium">What can I help you with?</p>
             <p class="text-white/40 text-xs">
               I can create, list, update, and delete tasks, activities, equipment, issues, spaces, templates, and systems.
+            </p>
+            <p class="text-white/40 text-xs">
+              Only you can see this chat.
             </p>
           </div>
           <div class="grid grid-cols-1 gap-2 w-full max-w-sm">
@@ -272,6 +276,7 @@ import { useProjectStore } from '../../stores/project'
 import { useAuthStore } from '../../stores/auth'
 import { useAgentStore } from '../../stores/agent'
 import http from '../../utils/http'
+import { confirm } from '../../utils/confirm'
 import { renderAgentMarkdown } from '../../utils/agentMarkdown'
 import AgentPlan from '../../components/agent/AgentPlan.vue'
 import AgentStepSummary from '../../components/agent/AgentStepSummary.vue'
@@ -442,8 +447,15 @@ function resetInputHeight() {
 // Clear
 // ---------------------------------------------------------------------------
 
-function clearConversation() {
-  agent.clear()
+async function clearConversation() {
+  const ok = await confirm({
+    title: 'Delete this conversation?',
+    message: 'Your chat with the Agent in this project will be deleted for good. Records it created or changed stay as they are.',
+    confirmText: 'Delete',
+    cancelText: 'Cancel',
+    variant: 'danger',
+  })
+  if (ok && currentProjectId.value) await agent.deleteHistory(currentProjectId.value)
 }
 
 // ---------------------------------------------------------------------------

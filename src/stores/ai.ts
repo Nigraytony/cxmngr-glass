@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import http from '../utils/http'
+import { useAuthStore } from './auth'
 
 export type AiRole = 'user' | 'assistant'
 
@@ -49,6 +50,13 @@ export const useAiStore = defineStore('ai', () => {
     messages.value = []
     draft.value = ''
   }
+
+  // Chats are private: never show one to the next person who signs in here.
+  const auth = useAuthStore()
+  watch(() => auth.user?._id || auth.user?.id, () => {
+    clear()
+    historyLoaded.value = false
+  }, { flush: 'sync' })
 
   async function loadHistory(projectId: string, opts?: { limit?: number }) {
     const pid = String(projectId || '').trim()

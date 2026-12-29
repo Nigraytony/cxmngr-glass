@@ -36,7 +36,10 @@ const planType = {
 const assistantChatMessageSchema = new mongoose.Schema(
   {
     projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', required: true },
+    // Whose conversation it is in, for replies too. Only they may read it.
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false, default: null, index: true },
+    // An old reply whose owner can't be told (utils/agentChats.js).
+    unclaimed: { type: Boolean, default: undefined },
     role: {
       type: String,
       required: true,
@@ -57,6 +60,7 @@ const assistantChatMessageSchema = new mongoose.Schema(
 )
 
 assistantChatMessageSchema.index({ projectId: 1, createdAt: -1 })
+assistantChatMessageSchema.index({ projectId: 1, userId: 1, createdAt: -1 })
 
 module.exports = mongoose.model('AssistantChatMessage', assistantChatMessageSchema)
 module.exports.toolResultsType = toolResultsType

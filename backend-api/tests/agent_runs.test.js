@@ -244,7 +244,7 @@ describe('Background Agent runs', function () {
       assert.strictEqual(filesIn(1).length, 0)
 
       await AgentFile.updateMany({}, { $set: { userId: ownerId } })
-      await Message.insertMany(Array.from({ length: 10 }, (_, i) => ({ projectId, role: i % 2 ? 'assistant' : 'user', content: `m${i}` })))
+      await Message.insertMany(Array.from({ length: 10 }, (_, i) => ({ projectId, userId: ownerId, role: i % 2 ? 'assistant' : 'user', content: `m${i}` })))
       turns = [say('Which file?')]
       await ended((await send('And now?')).body.run.id)
       assert.strictEqual(filesIn(2).length, 0)
@@ -304,6 +304,8 @@ describe('Background Agent runs', function () {
   })
 
   describe('works with the rights of the person asking', function () {
+    const Activity = require('../models/activity')
+
     const Task = require('../models/task')
     const Equipment = require('../models/equipment')
     const { TOOLS } = require('../utils/agentTools')
@@ -318,7 +320,10 @@ describe('Background Agent runs', function () {
     const ask = async (message) => {
       const r = await call('post', '/api/agent/chat', { projectId, message }, member)
       assert.strictEqual(r.status, 202, JSON.stringify(r.body))
-      return ended(r.body.run.id)
+      return until(async () => {
+        const { body } = await call('get', `/api/agent/runs/${r.body.run.id}?projectId=${projectId}`, undefined, member)
+        return body.run.status !== 'running' && body.run
+      }, 'the run to end')
     }
     const offered = (i) => sent[i].tools.flatMap((t) => t.functionDeclarations || []).map((f) => f.name)
 
@@ -327,12 +332,104 @@ describe('Background Agent runs', function () {
       member = r.body.accessToken
       memberId = r.body.user._id
     })
-    beforeEach(() => Promise.all([Task.deleteMany({}), Equipment.deleteMany({})]))
+    beforeEach(() => Promise.all([Task.deleteMany({}), Equipment.deleteMany({}), Activity.deleteMany({})]))
 
     it('has a permission rule for every tool', () => {
       const missing = TOOLS.filter((t) => ['equipment', 'template'].some((kind) => !requiredPermissions(t.name, { record_type: kind })))
       assert.deepStrictEqual(missing.map((t) => t.name), [])
       assert.strictEqual(requiredPermissions('some_new_tool'), null)
+    })
+
+    describe('and keeps every chat private', function () {
+      const historyOf = async (t) => (await call('get', `/api/agent/history?projectId=${projectId}`, undefined, t)).body
+      const oldChat = (t) => call('get', `/api/assistant/chat?projectId=${projectId}`, undefined, t)
+      beforeEach(() => setRole('Client', defaultPermissionsForRole('Client')))
+
+      it('from the page, from the older chat address, and from the model', async () => {
+        turns = [say('The budget is 90 thousand.')]
+        await ended((await send('What is the secret budget?')).body.run.id)
+        turns = [say('I can only see our own chat.')]
+        const { run } = (await call('post', '/api/agent/chat', { projectId, message: 'What did the admin ask?' }, member)).body
+        await until(async () => !(await AgentRun.exists({ status: 'running' })), 'the end')
+        assert.doesNotMatch(JSON.stringify(sent[1]), /budget/)
+        assert.deepStrictEqual((await historyOf(member)).messages.map((m) => m.content), ['What did the admin ask?', 'I can only see our own chat.'])
+        assert.deepStrictEqual((await historyOf(token)).messages.map((m) => m.content), ['What is the secret budget?', 'The budget is 90 thousand.'])
+        assert.doesNotMatch(JSON.stringify((await oldChat(member)).body), /budget/)
+        assert.match(JSON.stringify((await oldChat(token)).body), /budget/)
+        // Not even the project's admin reads a teammate's job.
+        assert.strictEqual((await poll(run.id)).status, 404)
+      })
+
+      it('while a job is running', async () => {
+        const wait = held(say('ok'))
+        turns = [wait]
+        const { id } = (await send('secret job')).body.run
+        await wait.reached
+        const theirs = await historyOf(member)
+        assert.strictEqual(theirs.run, null)
+        assert.deepStrictEqual(theirs.messages, [])
+        assert.strictEqual((await call('get', `/api/agent/runs/${id}?projectId=${projectId}`, undefined, member)).status, 404)
+        assert.strictEqual((await call('post', `/api/agent/runs/${id}/stop`, { projectId }, member)).status, 404)
+        assert.strictEqual((await AgentRun.findById(id).lean()).stopRequested, false)
+        const busy = await call('post', '/api/agent/chat', { projectId, message: 'hi' }, member)
+        assert.strictEqual(busy.status, 409)
+        assert.match(busy.body.error, /busy with another request/)
+        assert.match((await send('again')).body.error, /your request/)
+        assert.strictEqual((await call('delete', `/api/agent/history?projectId=${projectId}`)).status, 409)
+        wait.release()
+        await ended(id)
+      })
+
+      it('and lets each person delete only their own', async () => {
+        await Message.create([{ projectId, userId: ownerId, role: 'user', content: 'mine' }, { projectId, userId: memberId, role: 'user', content: 'theirs' }])
+        assert.strictEqual((await call('delete', `/api/agent/history?projectId=${projectId}`, undefined, outsider)).status, 403)
+        assert.strictEqual((await call('delete', `/api/agent/history?projectId=${projectId}`)).status, 200)
+        assert.deepStrictEqual((await Message.find({}).lean()).map((m) => m.content), ['theirs'])
+      })
+
+      it('and gives old replies back only when it is certain whose they are', async () => {
+        const at = (min) => new Date(Date.now() - (300 - min) * 60_000)
+        const m = (role, userId, content, min) => ({ projectId, role, userId, content, createdAt: at(min) })
+        await Message.insertMany([
+          m('assistant', null, 'lost', 0),
+          m('user', ownerId, 'q1', 1), m('assistant', null, 'for owner', 2),
+          m('user', memberId, 'q2', 3), m('assistant', null, 'for member', 4),
+          m('user', ownerId, 'q3', 5), m('user', memberId, 'q4', 6), m('assistant', null, 'unclear 1', 7), m('assistant', null, 'unclear 2', 8),
+          m('user', ownerId, 'never answered', 9),
+          m('user', memberId, 'q5', 90), m('assistant', null, 'for member later', 91),
+        ])
+        const replies = async (t) => (await historyOf(t)).messages.filter((x) => x.role === 'assistant').map((x) => x.content)
+        assert.deepStrictEqual(await replies(member), ['for member', 'for member later'])
+        assert.deepStrictEqual(await replies(token), ['for owner'])
+        assert.strictEqual(await Message.countDocuments({}), 12)
+      })
+    })
+
+    it("does not know about other people's drafts, unless the person runs the project", async () => {
+      await setRole('Commissioning Assistant', ['activities.read', 'activities.update', 'activities.delete'])
+      const [hidden, own, open] = await Activity.create([
+        { projectId, name: 'Hidden draft', status: 'draft', createdBy: ownerId },
+        { projectId, name: 'Own draft', status: 'draft', createdBy: memberId },
+        { projectId, name: 'Open visit', status: 'published', createdBy: ownerId },
+      ])
+      const id = String(hidden._id)
+      const everything = () => [
+        turn(callTool('list_activities', {}), callTool('get_project_summary', {}), callTool('get_activity', { id }), callTool('update_activity', { id, name: 'Changed' }), callTool('delete_activity', { id }), callTool('get_activity', { id: String(own._id) }), callTool('get_activity', { id: String(open._id) })),
+        say('Done.'),
+      ]
+      turns = everything()
+      const { steps } = await ask('Show me the activities')
+      assert.deepStrictEqual(steps.map((x) => `${x.tool} ${x.success}`).sort(), ['delete_activity false', 'get_activity false', 'get_activity true', 'get_activity true', 'get_project_summary true', 'list_activities true', 'update_activity false'])
+      const read = JSON.stringify(sent[1])
+      assert.doesNotMatch(read, /Hidden draft/)
+      assert.match(read, /Own draft/)
+      assert.match(read, /2 activities/)
+      assert.strictEqual((await Activity.findById(id).lean()).name, 'Hidden draft')
+
+      await setRole('CxA', ['activities.read'])
+      turns = [turn(callTool('list_activities', {})), say('Done.')]
+      await ask('And now?')
+      assert.match(JSON.stringify(sent[3]), /Hidden draft/)
     })
 
     it('changes nothing for a read-only member, even when the model tries every tool', async () => {

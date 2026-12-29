@@ -15,6 +15,7 @@ const Activity = require('../models/activity')
 const AssistantChecklist = require('../models/assistantChecklist')
 const AssistantChatMessage = require('../models/assistantChatMessage')
 const AssistantArticle = require('../models/assistantArticle')
+const { latestMessages, pruneMessages } = require('../utils/agentChats')
 const { getAssistantChecklistTemplateForProjectType } = require('../config/assistantChecklists')
 const { computeSetupStatus } = require('../utils/setupStatus')
 const { getAssistantDocsForProjectType } = require('../config/assistantDocs')
@@ -228,21 +229,6 @@ function normalizeChatContent(v) {
   return asString(v).trim().slice(0, 8000)
 }
 
-async function pruneChatHistory(projectId, keepCount) {
-  const keep = Number.isFinite(keepCount) ? Math.max(1, Math.floor(keepCount)) : 300
-  const count = await AssistantChatMessage.countDocuments({ projectId })
-  if (count <= keep) return
-  const overflow = count - keep
-  const old = await AssistantChatMessage.find({ projectId })
-    .sort({ createdAt: 1 })
-    .limit(overflow)
-    .select('_id')
-    .lean()
-  const ids = old.map((d) => d && d._id).filter(Boolean)
-  if (!ids.length) return
-  await AssistantChatMessage.deleteMany({ _id: { $in: ids } })
-}
-
 async function ensureChecklistForProject(projectId, projectType) {
   const existing = await AssistantChecklist.findOne({ projectId })
   if (existing) {
@@ -354,11 +340,7 @@ router.get(
       const limitRaw = Number(req.query.limit)
       const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50
 
-      const rows = await AssistantChatMessage.find({ projectId })
-        .sort({ createdAt: -1 })
-        .limit(limit)
-        .select('role content createdAt userId')
-        .lean()
+      const rows = await latestMessages({ projectId, userId: req.user._id || req.user.id, limit })
 
       const messages = rows
         .reverse()
@@ -393,15 +375,15 @@ router.post(
       if (!role) return res.status(400).json({ error: 'role is required' })
       if (!content) return res.status(400).json({ error: 'content is required' })
 
-      const userId = req.user && (req.user._id || req.user.id) ? (req.user._id || req.user.id) : null
+      const userId = req.user._id || req.user.id
       const doc = await AssistantChatMessage.create({
         projectId,
-        userId: role === 'user' ? userId : null,
+        userId,
         role,
         content,
       })
 
-      await pruneChatHistory(projectId, 300)
+      await pruneMessages({ projectId, userId })
 
       return res.status(201).json({
         id: doc._id,

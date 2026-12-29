@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import http from '../utils/http'
+import { useAuthStore } from './auth'
 import type { AgentStep } from '../utils/agentSummary'
 
 export interface PlanStep {
@@ -184,7 +185,7 @@ export const useAgentStore = defineStore('agent', () => {
     } catch (e: any) {
       if (mine !== view) return true
       messages.value = messages.value.filter((m) => m.id !== pendingId && m.id !== userId)
-      // A teammate got there first: show their job.
+      // Perhaps this person started a job in another window: show it.
       if (e?.response?.data?.code === 'AGENT_BUSY') {
         loadedProjectId.value = ''
         await loadHistory(projectId)
@@ -220,5 +221,23 @@ export const useAgentStore = defineStore('agent', () => {
     error.value = ''
   }
 
-  return { messages, sending, running, stopping, loadingHistory, error, loadedProjectId, loadHistory, send, stop, clear }
+  /** Delete this person's conversation for good. */
+  async function deleteHistory(projectId: string): Promise<boolean> {
+    error.value = ''
+    try {
+      await http.delete('/api/agent/history', { params: { projectId } })
+      clear()
+      loadedProjectId.value = projectId
+      return true
+    } catch (e) {
+      error.value = `Could not delete the conversation. ${errorText(e)}`
+      return false
+    }
+  }
+
+  // Chats are private: never show one to the next person who signs in here.
+  const auth = useAuthStore()
+  watch(() => auth.user?._id || auth.user?.id, clear, { flush: 'sync' })
+
+  return { messages, sending, running, stopping, loadingHistory, error, loadedProjectId, loadHistory, send, stop, clear, deleteHistory }
 })
