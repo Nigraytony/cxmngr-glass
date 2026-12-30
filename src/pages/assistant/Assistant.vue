@@ -732,8 +732,9 @@
                 AI is not ready for this project
               </div>
               <div class="mt-1 text-sm text-amber-100/90">
-                <span v-if="aiStatus.ai.reason === 'AI_DISABLED'">AI is disabled for this project.</span>
-                <span v-else>This project needs its own AI key. A project admin can add one in Project Settings → AI.</span>
+                <span v-if="aiStatus.ai.message">{{ aiStatus.ai.message }}</span>
+                <span v-else-if="aiStatus.ai.reason === 'AI_DISABLED'">AI is disabled for this project.</span>
+                <span v-else>This project needs an AI key. A project admin can set up AI in Project Settings → AI.</span>
               </div>
             </div>
             <div

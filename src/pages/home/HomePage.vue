@@ -379,7 +379,7 @@
                 </li>
               </ul>
               <p class="text-sm text-slate-400">
-                Included with every plan, for the features your plan has; tasks and systems need Standard. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use.
+                Included with every plan, for the features your plan has; tasks and systems need Standard. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use. Premium also includes a monthly amount of AI with no key needed.
               </p>
             </div>
 
@@ -565,7 +565,7 @@
                 $149<span class="text-sm font-medium text-slate-400">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-300">
-                Every tool with unlimited records, for the largest projects and teams. New features first.
+                Every tool with unlimited records and monthly AI included, for the largest projects and teams. New features first.
               </p>
             </div>
           </div>

@@ -24,7 +24,8 @@ const { requireActiveProject } = require('../middleware/subscription')
 const { rateLimit } = require('../middleware/rateLimit')
 const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
-const { ProviderError, projectConnection } = require('../utils/ai')
+const { ProviderError } = require('../utils/ai')
+const { PROJECT_AI_FIELDS, connectionFor } = require('../utils/aiAllowance')
 const Project = require('../models/project')
 const { latestMessages, MAX_KEPT_MESSAGES } = require('../utils/agentChats')
 const AgentRun = require('../models/agentRun')
@@ -261,12 +262,12 @@ router.post(
       if (!userMessage && !files.length) return res.status(400).json({ error: 'message is required' })
 
       const project = await Project.findById(projectId)
-        .select('ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+        .select(PROJECT_AI_FIELDS)
         .lean()
       const ai = (project && project.ai) || {}
       if (!ai.enabled) return res.status(403).json({ error: 'AI is disabled for this project' })
 
-      const { provider } = projectConnection(ai) // throws when no key or model is set up
+      const { provider } = await connectionFor(project) // throws when no key or model is set up
 
       const totalBytes = files.reduce((sum, f) => sum + (f && f.buffer ? f.buffer.length : 0), 0)
       if (files.length && provider === 'gemini' && totalBytes > 20 * 1024 * 1024) {

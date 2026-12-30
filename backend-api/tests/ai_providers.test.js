@@ -159,7 +159,9 @@ describe('AI providers', function () {
       mock([response])
       // eslint-disable-next-line no-await-in-loop
       const reply = await openConversation(provider, { apiKey: 'k', model: 'claude-haiku-4-5', system: ['s'], messages }).next()
-      assert.deepStrictEqual(reply.usage, { input: 100, cached: 40, output: 7 }, provider)
+      const { attempts, ...usage } = reply.usage
+      assert.deepStrictEqual(attempts, provider === 'claude' ? [{ model: 'm', input: 10, written: 50, cached: 40, output: 7 }] : undefined)
+      assert.deepStrictEqual(usage, { input: 100, cached: 40, output: 7 }, provider)
     }
   })
 

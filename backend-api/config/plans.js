@@ -1,6 +1,7 @@
 // Central plan definitions for feature gating and UI.
 // priceId values can be wired to Stripe price IDs via env vars.
 // `ai` is on every plan: each project brings its own AI key.
+// `includedAi`: may use Cxma's own AI key each month (utils/aiAllowance.js).
 // Basic leaves out Tasks and Systems; above that, plans differ in size.
 // The website keeps a copy of `features` in src/utils/planAccess.ts.
 const priceBasic = process.env.STRIPE_PRICE_BASIC || 'price_basic'
@@ -69,6 +70,7 @@ module.exports = [
     name: 'Premium',
     label: 'Premium — $149/mo',
     priceId: pricePremium,
+    includedAi: true,
     features: {
       issues: true,
       equipment: true,

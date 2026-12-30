@@ -28,6 +28,19 @@ function toContent(content) {
   return content.map(({ filename, ...block }) => block)
 }
 
+// A request can run on more than one model (fallbacks), each billed at its own price.
+function billedAttempts(message) {
+  const u = message.usage || {}
+  const attempts = u.iterations && u.iterations.length ? u.iterations : [u]
+  return attempts.map((a) => ({
+    model: a.model || message.model,
+    input: a.input_tokens || 0,
+    written: a.cache_creation_input_tokens || 0,
+    cached: a.cache_read_input_tokens || 0,
+    output: a.output_tokens || 0,
+  }))
+}
+
 function toProviderError(e) {
   if (e instanceof ProviderError) return e
   if (e instanceof Anthropic.AuthenticationError) return new ProviderError('Anthropic rejected the API key. Check it in Project Settings → AI.', 502, 'BAD_KEY')
@@ -80,7 +93,7 @@ function open({ apiKey, model, system, messages, tools, signal, onToolStart, eff
           : calls.length ? 'tools' : 'done'
       const u = message.usage || {}
       const cached = u.cache_read_input_tokens || 0
-      const usage = { input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached, cached, output: u.output_tokens || 0 }
+      const usage = { input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + cached, cached, output: u.output_tokens || 0, attempts: billedAttempts(message) }
       return { text: last.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(), calls, stop, usage }
     },
     addResults(results) {

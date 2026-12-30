@@ -349,4 +349,18 @@ async function sendSupportAccessPinEmail({ to, requesterEmail, pin, expiresMinut
   }
 }
 
-module.exports = { sendInviteEmail, sendResetEmail, sendSupportAccessPinEmail };
+/** Tells Cxma what the AI included in plans has cost this month. */
+function sendAiSpendingAlert({ to, percent, spent, limit, month }) {
+  if (process.env.NODE_ENV === 'test') {
+    require('../tests/mailSpy').push({ to, kind: 'ai-spending', percent, spent, limit, month })
+    return Promise.resolve()
+  }
+  const stopped = percent >= 100 ? '<p>Included AI is now paused for every project until next month, or until the limit is raised.</p>' : ''
+  return sendEmailBestEffort({
+    to,
+    subject: `Included AI has used ${percent}% of its ${month} limit`,
+    html: `<p>Included AI has cost $${spent.toFixed(2)} of the $${limit.toFixed(2)} limit for ${month}.</p>${stopped}`,
+  })
+}
+
+module.exports = { sendAiSpendingAlert, sendInviteEmail, sendResetEmail, sendSupportAccessPinEmail };

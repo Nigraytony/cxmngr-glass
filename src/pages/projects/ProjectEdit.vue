@@ -1569,10 +1569,10 @@
                   </button>
                   <div>
                     <div class="font-medium">
-                      AI (Bring your own AI key)
+                      AI
                     </div>
                     <div class="text-xs text-white/60">
-                      Project-scoped API key stored encrypted server-side.
+                      {{ aiIncluded.on ? 'Uses the AI included in your plan.' : 'Uses your own AI key, stored encrypted.' }}
                     </div>
                   </div>
                 </div>
@@ -1583,7 +1583,7 @@
                 class="mt-3"
               >
                 <div class="text-sm text-white/70 mb-3">
-                  Store a project-scoped API key (encrypted on the server). The key is never exposed back to the browser.
+                  AI powers the Agent and tag suggestions. A saved key is encrypted and never sent back to the browser.
                 </div>
 
                 <div
@@ -1610,7 +1610,81 @@
                     Enable AI for this project
                   </label>
 
-                  <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <fieldset
+                    v-if="aiIncluded.available === 'yes'"
+                    class="mt-4 space-y-2"
+                  >
+                    <legend class="text-sm text-white/70 mb-2">
+                      Which AI to use
+                    </legend>
+                    <label class="flex items-start gap-2 text-sm text-white/80">
+                      <input
+                        v-model="aiUseIncluded"
+                        type="radio"
+                        name="ai-source"
+                        :value="true"
+                        class="mt-0.5 border-white/20 bg-white/10"
+                      >
+                      <span>
+                        Included with your plan
+                        <span class="block text-xs text-white/60">Claude, up to a monthly limit. No key needed.</span>
+                      </span>
+                    </label>
+                    <label class="flex items-start gap-2 text-sm text-white/80">
+                      <input
+                        v-model="aiUseIncluded"
+                        type="radio"
+                        name="ai-source"
+                        :value="false"
+                        class="mt-0.5 border-white/20 bg-white/10"
+                      >
+                      <span>
+                        Your own key
+                        <span class="block text-xs text-white/60">Choose the provider and model. The provider bills you.</span>
+                      </span>
+                    </label>
+                  </fieldset>
+                  <p
+                    v-else-if="aiIncluded.available === 'trial'"
+                    class="mt-3 text-xs text-white/60"
+                  >
+                    Your plan includes AI without a key once the trial ends. Until then, use your own key.
+                  </p>
+
+                  <div
+                    v-if="aiUsesIncluded"
+                    class="mt-4 max-w-md text-sm text-white/80"
+                  >
+                    <div class="flex justify-between">
+                      <span>Used this month</span>
+                      <span>{{ aiIncluded.usedPercent }}%</span>
+                    </div>
+                    <div
+                      class="mt-1 h-2 rounded-full bg-white/10 overflow-hidden"
+                      role="progressbar"
+                      aria-label="Included AI used this month"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      :aria-valuenow="aiIncluded.usedPercent"
+                    >
+                      <div
+                        class="h-full"
+                        :class="aiIncluded.usedPercent >= 80 ? 'bg-amber-400' : 'bg-sky-400'"
+                        :style="{ width: `${aiIncluded.usedPercent}%` }"
+                      />
+                    </div>
+                    <p class="mt-1 text-xs text-white/60">
+                      Starts again on {{ includedResetDate(aiIncluded.resetsAt) }}. When it runs out, AI stops until then or until you switch to your own key.
+                    </p>
+                    <p class="mt-3 text-xs text-amber-200/90">
+                      Your team's requests, the project data they need and any attached files are sent to Anthropic through Cxma's account.
+                    </p>
+                  </div>
+
+                  <div
+                    v-if="!aiUsesIncluded"
+                    class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3"
+                  >
                     <div>
                       <label
                         for="ai-provider"
@@ -1662,13 +1736,16 @@
                   </div>
 
                   <p
-                    v-if="aiProvider === 'openrouter'"
+                    v-if="!aiUsesIncluded && aiProvider === 'openrouter'"
                     class="mt-3 text-xs text-amber-200/90"
                   >
                     OpenRouter passes each request, including your project data and uploaded files, to the company hosting the model. The Agent only uses hosts that say they don't store or train on it, so a few models may be unavailable.
                   </p>
 
-                  <div class="mt-3">
+                  <div
+                    v-if="!aiUsesIncluded"
+                    class="mt-3"
+                  >
                     <div class="flex items-center justify-between">
                       <label
                         for="ai-key"
@@ -1703,12 +1780,13 @@
                   <div class="mt-4 flex flex-wrap items-center gap-3">
                     <button
                       class="px-4 py-2 rounded bg-white/20 border border-white/30 hover:bg-white/30 text-white disabled:opacity-60"
-                      :disabled="aiSaving || !aiModel"
+                      :disabled="aiSaving || (!aiUsesIncluded && !aiModel)"
                       @click="saveAiSettings"
                     >
                       {{ aiSaving ? 'Saving…' : 'Save AI settings' }}
                     </button>
                     <button
+                      v-if="!aiUsesIncluded"
                       class="px-4 py-2 rounded border border-white/20 hover:bg-white/10 text-white disabled:opacity-60"
                       :disabled="aiSaving || aiTesting || !aiKeySaved || aiModel !== aiSavedModel"
                       @click="testAiSettings"
@@ -1716,6 +1794,7 @@
                       {{ aiTesting ? 'Testing…' : 'Test key' }}
                     </button>
                     <button
+                      v-if="!aiUsesIncluded"
                       class="px-4 py-2 rounded bg-red-500/15 border border-red-500/30 text-red-200 hover:bg-red-500/25 disabled:opacity-60"
                       :disabled="aiSaving || !aiKeySaved"
                       @click="clearAiKey"
@@ -2594,6 +2673,7 @@ import Spinner from '../../components/Spinner.vue'
 import AiModelPicker from '../../components/ai/AiModelPicker.vue'
 import type { AiModel, AiProvider } from '../../utils/aiModels'
 import { PLAN_FEATURES } from '../../utils/planAccess'
+import { includedResetDate, type IncludedAi } from '../../utils/includedAi'
 // inlineConfirm removed (unused in this file)
 
 const projectStore = useProjectStore()
@@ -3789,12 +3869,15 @@ function persistIssuesPageSize() {
 }
 watch(issuesPageSizeStorageKey, () => loadIssuesPageSizeLocal(), { immediate: true })
 
-// AI settings (every plan; each project brings its own key, stored encrypted server-side)
+// AI settings: the project's own key, or on paid Premium the AI included in the plan
 const aiEnabled = ref(false)
 const aiProviders = ref<AiProvider[]>([])
 const aiProvider = ref('openai')
 const aiModel = ref('')
 const aiHasKey = ref(false)
+const aiIncluded = ref<IncludedAi>({ available: 'no', on: false })
+const aiUseIncluded = ref(false)
+const aiUsesIncluded = computed(() => aiIncluded.value.available === 'yes' && aiUseIncluded.value)
 // What the server has now; the form can differ until it is saved.
 const aiSavedProvider = ref('')
 const aiSavedModel = ref('')
@@ -3825,6 +3908,8 @@ function applyAiSettings(data: any) {
   aiProvider.value = aiSavedProvider.value
   aiModel.value = aiSavedModel.value
   aiHasKey.value = !!data.hasKey
+  aiIncluded.value = data.included || { available: 'no', on: false }
+  aiUseIncluded.value = !!aiIncluded.value.on
   aiLastVerifiedAt.value = data.lastVerifiedAt ? String(data.lastVerifiedAt) : null
   aiKeyDraft.value = ''
   aiLoaded.value = true
@@ -3880,6 +3965,7 @@ async function putAiSettings(extra: Record<string, string>, done: string, failed
       enabled: !!aiEnabled.value,
       provider: aiProvider.value,
       model: aiModel.value.trim(),
+      ...(aiIncluded.value.available === 'yes' ? { useIncluded: aiUseIncluded.value } : {}),
       ...extra,
     })
     applyAiSettings(res.data || {})
