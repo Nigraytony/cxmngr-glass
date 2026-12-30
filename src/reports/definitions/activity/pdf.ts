@@ -230,15 +230,17 @@ export async function generateActivityReportPdf(model: ActivityReportModel, opts
     let curW = 0
     const flush = () => { if (line.length) lines.push(line); line = []; curW = 0 }
     for (const run of runs) {
-      const tokens = normalizePdfText(String(run.text || '')).split(/(\s+)/)
-      for (const t of tokens) {
-        if (!t) continue
-        const isSpace = /^\s+$/.test(t)
+      // Split first, then normalize word by word: normalizePdfText trims, and
+      // the space at the edge of a run is what separates it from the next run.
+      for (const raw of String(run.text || '').split(/(\s+)/)) {
+        if (!raw) continue
+        const isSpace = /^\s+$/.test(raw)
         if (isSpace && curW === 0) continue // no leading spaces on a line
+        if (isSpace && /^\s+$/.test(line[line.length - 1].text)) continue // one space where two runs meet
+        const t = isSpace ? ' ' : normalizePdfText(raw)
         setRunFont(run, size)
         const w = doc.getTextWidth(t)
         if (!isSpace && curW > 0 && curW + w > width) flush()
-        if (isSpace && curW === 0) continue
         line.push({ text: t, run })
         curW += w
       }
