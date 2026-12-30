@@ -186,8 +186,10 @@
         <div class="mt-2 text-2xl font-semibold text-white">
           {{ activitiesTotal }}
         </div>
-        <div class="mt-1 text-xs text-white/70">
-          Recent work and tasks
+        <div class="mt-1 text-xs text-white/70 flex flex-wrap gap-x-2 gap-y-0.5">
+          <span>Draft: <span class="text-white">{{ activityStatusCounts.draft }}</span></span>
+          <span>Published: <span class="text-white">{{ activityStatusCounts.published }}</span></span>
+          <span>Completed: <span class="text-white">{{ activityStatusCounts.completed }}</span></span>
         </div>
       </RouterLink>
 
@@ -277,84 +279,82 @@
     <!-- Team section -->
     <div
       v-if="projectStore.currentProjectId"
-      class="grid gap-6 sm:grid-cols-2 xl:grid-cols-3"
+      class="rounded-2xl p-4 md:p-6 bg-white/6 backdrop-blur-xl border border-white/10 ring-1 ring-white/10"
     >
-      <div class="rounded-2xl p-4 md:p-6 bg-white/6 backdrop-blur-xl border border-white/10 ring-1 ring-white/10">
-        <div class="flex items-center justify-between mb-4">
-          <div>
-            <h3 class="text-lg font-semibold text-white">
-              Project Team
-            </h3>
-            <p class="text-xs text-white/60 mt-1">
-              Key collaborators helping deliver this project.
-            </p>
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-lg font-semibold text-white">
+            Project Team
+          </h3>
+          <p class="text-xs text-white/60 mt-1">
+            Key collaborators helping deliver this project.
+          </p>
+        </div>
+        <RouterLink
+          v-if="projectStore.currentProjectId"
+          :to="{ name: 'project-settings', params: { id: projectStore.currentProjectId } }"
+          class="text-xs font-medium text-white/80 hover:text-white transition"
+        >
+          Manage
+        </RouterLink>
+      </div>
+      <div
+        v-if="teamPreview.length"
+        class="grid gap-3 lg:grid-cols-2 xl:grid-cols-3"
+      >
+        <div
+          v-for="member in teamPreview"
+          :key="member.email || member.id || member._id || member.phone || member.firstName"
+          class="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/4 px-3 py-2 backdrop-blur-sm transition hover:bg-white/8"
+        >
+          <div class="h-10 w-10 shrink-0 grid place-items-center rounded-full bg-white/10 text-white font-semibold">
+            {{ memberInitials(member) }}
           </div>
-          <RouterLink
-            v-if="projectStore.currentProjectId"
-            :to="{ name: 'project-settings', params: { id: projectStore.currentProjectId } }"
-            class="text-xs font-medium text-white/80 hover:text-white transition"
+          <div class="min-w-0 flex-1 break-words">
+            <div class="text-sm font-medium text-white">
+              {{ memberName(member) }}
+            </div>
+            <div class="text-xs text-white/60">
+              {{ memberSubtitle(member) }}
+            </div>
+          </div>
+          <a
+            v-if="member.email"
+            :href="`mailto:${member.email}`"
+            class="text-white/50 hover:text-white/80 transition"
+            aria-label="Email team member"
           >
-            Manage
-          </RouterLink>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              class="h-5 w-5"
+            ><path
+              d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /><path
+              d="m4 7 7.553 4.72a1 1 0 0 0 1.053 0L20 7"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /></svg>
+          </a>
         </div>
         <div
-          v-if="teamPreview.length"
-          class="space-y-3"
+          v-if="teamOverflow > 0"
+          class="col-span-full rounded-xl border border-dashed border-white/10 px-3 py-2 text-xs text-white/60"
         >
-          <div
-            v-for="member in teamPreview"
-            :key="member.email || member.id || member._id || member.phone || member.firstName"
-            class="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/4 px-3 py-2 backdrop-blur-sm transition hover:bg-white/8"
-          >
-            <div class="h-10 w-10 shrink-0 grid place-items-center rounded-full bg-white/10 text-white font-semibold">
-              {{ memberInitials(member) }}
-            </div>
-            <div class="flex-1">
-              <div class="text-sm font-medium text-white">
-                {{ memberName(member) }}
-              </div>
-              <div class="text-xs text-white/60">
-                {{ memberSubtitle(member) }}
-              </div>
-            </div>
-            <a
-              v-if="member.email"
-              :href="`mailto:${member.email}`"
-              class="text-white/50 hover:text-white/80 transition"
-              aria-label="Email team member"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                class="h-5 w-5"
-              ><path
-                d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"
-                stroke-width="1.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              /><path
-                d="m4 7 7.553 4.72a1 1 0 0 0 1.053 0L20 7"
-                stroke-width="1.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              /></svg>
-            </a>
-          </div>
-          <div
-            v-if="teamOverflow > 0"
-            class="rounded-xl border border-dashed border-white/10 px-3 py-2 text-xs text-white/60"
-          >
-            +{{ teamOverflow }} more teammates on this project
-          </div>
+          +{{ teamOverflow }} more teammates on this project
         </div>
-        <div
-          v-else
-          class="rounded-2xl border border-dashed border-white/10 bg-white/3 p-6 text-center text-sm text-white/60"
-        >
-          No team members listed yet. Invite collaborators from project settings.
-        </div>
+      </div>
+      <div
+        v-else
+        class="rounded-2xl border border-dashed border-white/10 bg-white/3 p-6 text-center text-sm text-white/60"
+      >
+        No team members listed yet. Invite collaborators from project settings.
       </div>
     </div>
   </section>
@@ -600,6 +600,14 @@ const issuesProgress = computed(() => (issuesStore.issues || []).filter(i => nor
 const issuesClosed = computed(() => (issuesStore.issues || []).filter(i => normIssueStatus(i && i.status) === 'Closed').length)
 
 const activitiesTotal = computed(() => activitiesStore.activities?.length || 0)
+const activityStatusCounts = computed(() => {
+  const counts = { draft: 0, published: 0, completed: 0 }
+  for (const a of activitiesStore.activities || []) {
+    const status = String(a?.status || '').trim().toLowerCase()
+    counts[status in counts ? status : 'draft'] += 1 // as on the Activities page
+  }
+  return counts
+})
 const equipmentTotal = computed(() => equipmentStore.items?.length || 0)
 const spacesTotal = computed(() => spacesStore.items?.length || 0)
 
