@@ -370,6 +370,7 @@ import { useEquipmentStore } from '../../stores/equipment'
 import { useSpacesStore } from '../../stores/spaces'
 import { useProjectStore } from '../../stores/project'
 import http from '../../utils/http'
+import { planIncludes } from '../../utils/planAccess'
 
 // Dashboard now driven by live project data via charts component
 const projectStore = useProjectStore()
@@ -418,13 +419,12 @@ async function hydrateProject(pid) {
   }
 
   try {
-    const flags = projectStore.currentProject?.subscriptionFeatures || {}
     const tasksToRun = []
-    if (featureEnabled('issues', flags)) tasksToRun.push(issuesStore.fetchIssues(projectId).catch(() => {}))
-    if (featureEnabled('activities', flags)) tasksToRun.push(activitiesStore.fetchActivities(projectId).catch(() => {}))
-    if (featureEnabled('equipment', flags)) tasksToRun.push(equipmentStore.fetchByProject(projectId).catch(() => {}))
-    if (featureEnabled('spaces', flags)) tasksToRun.push(spacesStore.fetchByProject(projectId).catch(() => {}))
-    if (featureEnabled('tasks', flags)) tasksToRun.push(fetchTasksByProject(projectId))
+    if (featureEnabled('issues')) tasksToRun.push(issuesStore.fetchIssues(projectId).catch(() => {}))
+    if (featureEnabled('activities')) tasksToRun.push(activitiesStore.fetchActivities(projectId).catch(() => {}))
+    if (featureEnabled('equipment')) tasksToRun.push(equipmentStore.fetchByProject(projectId).catch(() => {}))
+    if (featureEnabled('spaces')) tasksToRun.push(spacesStore.fetchByProject(projectId).catch(() => {}))
+    if (featureEnabled('tasks')) tasksToRun.push(fetchTasksByProject(projectId))
     tasksToRun.push(projectStore.fetchProject(projectId).catch(() => {}))
     await Promise.all(tasksToRun)
   } catch (e) {
@@ -504,41 +504,7 @@ const tasksCompleted = computed(() => taskStatusCounts.value['Completed'] || 0)
 const tasksInProgress = computed(() => taskStatusCounts.value['In Progress'] || 0)
 const tasksNotStarted = computed(() => taskStatusCounts.value['Not Started'] || 0)
 
-// Normalize subscription feature flags and guard UI/rendering
-function normalizeFeatureFlags(raw) {
-  const out = {}
-  if (!raw || typeof raw !== 'object') return out
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k) continue
-    const key = k.toLowerCase()
-    if (v === false || v === 'false' || v === 0) { out[key] = false; continue }
-    if (v === true || v === 'true' || v === 1) { out[key] = true; continue }
-  }
-  return out
-}
-
-// Plan feature map mirroring backend config/plans.js
-const PLAN_FEATURES = {
-  basic:    { issues: true, equipment: true, spaces: false, templates: false, activities: false, tasks: false },
-  standard: { issues: true, equipment: true, spaces: true,  templates: true,  activities: true,  tasks: false },
-  premium:  { issues: true, equipment: true, spaces: true,  templates: true,  activities: true,  tasks: true },
-}
-
-const activeFeatures = computed(() => {
-  const proj = projectStore.currentProject || {}
-  const userFlags = normalizeFeatureFlags(proj.subscriptionFeatures)
-  const tier = (proj.subscriptionTier || proj.subscription || '').toLowerCase()
-  const tierFlags = tier && PLAN_FEATURES[tier] ? PLAN_FEATURES[tier] : {}
-  // Merge: tier defaults first, then project-specific overrides
-  return { ...tierFlags, ...userFlags }
-})
-
-function featureEnabled(key, flagsOverride) {
-  const flags = flagsOverride || activeFeatures.value
-  const v = flags ? flags[key.toLowerCase()] : undefined
-  // Enable only when explicitly true
-  return v === true
-}
+const featureEnabled = (key) => planIncludes(projectStore.currentProject, key)
 
 
 const teamMembers = computed(() => {

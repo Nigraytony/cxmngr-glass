@@ -838,7 +838,7 @@ router.post('/import', auth, requireNotDisabled('uploads'), requireFeature('task
 });
 
 // GET /api/tasks/templates?projectId=...&q=...&category=...
-// Lists active task templates for Premium users.
+// Lists active task templates for plans with Tasks.
 router.get('/templates', auth, requireObjectIdQuery('projectId'), requirePermission('tasks.read', { projectParam: 'projectId' }), requireFeature('tasks'), async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();

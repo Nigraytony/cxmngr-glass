@@ -379,7 +379,7 @@
                 </li>
               </ul>
               <p class="text-sm text-slate-400">
-                Included with every plan, for the features your plan has; templates and tasks need Premium. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use.
+                Included with every plan, for the features your plan has; tasks and systems need Standard. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use.
               </p>
             </div>
 
@@ -542,7 +542,7 @@
                 $69<span class="text-sm font-medium text-slate-400">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-300">
-                Issues and Equipment for sole practitioners and the smallest teams, plus the AI Agent with your own AI key.
+                The core tools and the AI Agent, for sole practitioners and small projects.
               </p>
             </div>
             <!-- Standard (featured) -->
@@ -555,7 +555,7 @@
                 $99<span class="text-sm font-medium text-slate-300">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-200">
-                Adds Spaces and Activities, with higher limits. The typical sweet spot.
+                Every tool, including Tasks and Systems, with room for most projects. The typical sweet spot.
               </p>
             </div>
             <!-- Premium -->
@@ -565,7 +565,7 @@
                 $149<span class="text-sm font-medium text-slate-400">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-300">
-                Everything, plus Tasks, Templates, Systems and Documents. New features first.
+                Every tool with unlimited records, for the largest projects and teams. New features first.
               </p>
             </div>
           </div>

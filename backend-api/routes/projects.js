@@ -653,7 +653,7 @@ router.put('/:id', auth, requireObjectIdParam('id'), requirePermission('projects
   }
 });
 
-// Project AI configuration (Premium only)
+// Project AI configuration (every plan)
 const AI_SECRET_FIELDS = '+ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag'
 
 function aiSettingsForClient(ai) {

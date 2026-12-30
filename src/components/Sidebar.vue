@@ -493,6 +493,7 @@ import { useRoute } from 'vue-router'
   import { useOprStore } from '../stores/opr'
 import http from '../utils/http'
 import SidebarOfflineControl from './SidebarOfflineControl.vue'
+import { planIncludes } from '../utils/planAccess'
 
 const route = useRoute()
   const projectStore = useProjectStore()
@@ -519,78 +520,8 @@ const currentProject = computed(() =>
   null
 )
 
-function normalizeFeatureFlags(raw) {
-  const out = {}
-  if (!raw || typeof raw !== 'object') return out
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k) continue
-    const key = k.toLowerCase()
-    if (v === false || v === 'false' || v === 0) { out[key] = false; continue }
-    if (v === true || v === 'true' || v === 1) { out[key] = true; continue }
-  }
-  return out
-}
 
-function normalizeTierKey(raw) {
-  const s = String(raw || '').toLowerCase().trim()
-  if (!s) return ''
-  if (s === 'basic' || s.startsWith('basic')) return 'basic'
-  if (s === 'standard' || s.startsWith('standard')) return 'standard'
-  if (s === 'premium' || s.startsWith('premium')) return 'premium'
-  // tolerate labels like "Standard — $49/mo"
-  if (s.includes('standard')) return 'standard'
-  if (s.includes('premium')) return 'premium'
-  if (s.includes('basic')) return 'basic'
-  return ''
-}
-
-// Conservative defaults when plan data isn't available yet.
-// (Prevents showing premium-only links like Templates/Tasks by accident.)
-const DEFAULT_FEATURES = {
-  issues: true,
-  equipment: true,
-  systems: false,
-  spaces: true,
-  activities: true,
-  templates: false,
-  documents: false,
-  tasks: false,
-  ai: true,
-}
-// Plan feature map aligned with backend plans.js
-const PLAN_FEATURES = {
-  basic:    { issues: true, equipment: true, systems: false, spaces: false, templates: false, documents: false, activities: false, tasks: false, ai: true },
-  standard: { issues: true, equipment: true, systems: false, spaces: true, templates: false, documents: false, activities: true, tasks: false, ai: true },
-  premium:  { issues: true, equipment: true, systems: true, spaces: true, templates: true, documents: true, activities: true, tasks: true, ai: true },
-}
-
-const activeFeatures = computed(() => {
-  const proj = currentProject.value || {}
-  const base = { ...DEFAULT_FEATURES }
-  const tierKey = normalizeTierKey(proj.subscriptionTier || proj.subscription || '')
-  const tierFlags = tierKey && PLAN_FEATURES[tierKey] ? normalizeFeatureFlags(PLAN_FEATURES[tierKey]) : {}
-  const projectFlags = normalizeFeatureFlags(proj.subscriptionFeatures)
-  // Merge: defaults -> tier -> project flags.
-  // Note: Templates is premium-only; if `subscriptionFeatures.templates` is incorrectly true on Standard,
-  // do not show the Templates link unless the project is clearly premium (tier is premium or premium-only flags enabled).
-  const merged = { ...base, ...tierFlags, ...projectFlags }
-  const inferredPremium = tierKey === 'premium' || projectFlags.tasks === true || projectFlags.documents === true
-  if (!inferredPremium) merged.templates = false
-  if (!inferredPremium) merged.documents = false
-  else merged.documents = true
-
-  // Legacy projects: subscriptionTier may be stale (e.g. still "basic") while
-  // premium-only feature flags are enabled. In that case, enable Systems too.
-  if (inferredPremium) merged.systems = true
-  // Every plan has AI, also projects whose saved flags are from before that.
-  merged.ai = true
-  return merged
-})
-
-const featureEnabled = (key) => {
-  const flags = activeFeatures.value || {}
-  return flags[key.toLowerCase()] === true
-}
+const featureEnabled = (key) => planIncludes(currentProject.value, key)
 
 function isActive(path) {
   // simple startsWith match; treat root specially

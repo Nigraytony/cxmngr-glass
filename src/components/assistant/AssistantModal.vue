@@ -205,40 +205,14 @@ import AssistantChat from './AssistantChat.vue'
 import AssistantHelper from './AssistantHelper.vue'
 import http from '../../utils/http'
 import { coachmarkStorageKey, hasSeenCoachmark, markCoachmarkSeen } from '../../utils/coachmarks'
+import { planIncludes } from '../../utils/planAccess'
 
 const assistant = useAssistantStore()
 const router = useRouter()
 const auth = useAuthStore()
 const ui = useUiStore()
 
-function normalizeFeatureFlags(raw: any) {
-  const out: Record<string, boolean> = {}
-  if (!raw || typeof raw !== 'object') return out
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k) continue
-    const key = String(k).toLowerCase()
-    if (v === false || v === 'false' || v === 0) { out[key] = false; continue }
-    if (v === true || v === 'true' || v === 1) { out[key] = true; continue }
-  }
-  return out
-}
-
-const DEFAULT_FEATURES = {
-  tasks: false,
-}
-const PLAN_FEATURES: Record<string, any> = {
-  basic: { tasks: false },
-  standard: { tasks: false },
-  premium: { tasks: true },
-}
-
-const features = computed(() => {
-  const proj: any = assistant.currentProject || {}
-  const tierKey = String(assistant.tierKey || '').toLowerCase().trim()
-  const tierFlags = tierKey && PLAN_FEATURES[tierKey] ? normalizeFeatureFlags(PLAN_FEATURES[tierKey]) : {}
-  const projectFlags = normalizeFeatureFlags(proj.subscriptionFeatures)
-  return { ...DEFAULT_FEATURES, ...tierFlags, ...projectFlags }
-})
+const features = computed(() => ({ tasks: planIncludes(assistant.currentProject, 'tasks') }))
 
 const headerSubtitle = computed(() => {
   const pName = assistant.currentProject?.name ? String(assistant.currentProject.name) : ''
