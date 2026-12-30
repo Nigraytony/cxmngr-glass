@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import http from '../utils/http'
 import { useAuthStore } from './auth'
 import { useProjectStore } from './project'
+import { planKeyOf } from '../utils/planAccess'
 
 export interface SetupStep {
   key: string
@@ -35,18 +36,6 @@ export interface AssistantContext {
   setupStatus?: SetupStatus | null
 }
 
-function normalizeTierKey(raw: any) {
-  const s = String(raw || '').toLowerCase().trim()
-  if (!s) return ''
-  if (s === 'basic' || s.startsWith('basic')) return 'basic'
-  if (s === 'standard' || s.startsWith('standard')) return 'standard'
-  if (s === 'premium' || s.startsWith('premium')) return 'premium'
-  if (s.includes('standard')) return 'standard'
-  if (s.includes('premium')) return 'premium'
-  if (s.includes('basic')) return 'basic'
-  return ''
-}
-
 export const useAssistantStore = defineStore('assistant', () => {
   const open = ref(false)
   const context = ref<AssistantContext>({ projectId: null })
@@ -58,7 +47,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   const projectStore = useProjectStore()
 
   const currentProject = computed(() => projectStore.currentProject || null)
-  const tierKey = computed(() => normalizeTierKey(currentProject.value?.subscriptionTier || currentProject.value?.subscription))
+  const tierKey = computed(() => planKeyOf(currentProject.value))
   const projectType = computed(() => String(currentProject.value?.project_type || currentProject.value?.type || '').trim())
 
   const canUseAi = computed(() => {

@@ -2,9 +2,9 @@ import { createRouter, createWebHistory, START_LOCATION } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useProjectStore } from '../stores/project'
 import { useUiStore } from '../stores/ui'
-import http from '../utils/http'
 import { INVITATIONS_ROUTE, rememberInviteToken } from '../utils/inviteLink'
 import { isFreshVisit, startLocation } from '../utils/startPage'
+import { planIncludes, planKeyOf } from '../utils/planAccess'
 
 const Login = () => import('../pages/auth/Login.vue')
 const Register = () => import('../pages/auth/Register.vue')
@@ -124,57 +124,6 @@ const router = createRouter({
   },
 })
 
-// Dynamic plan feature map fetched from backend /api/plans
-let PLAN_FEATURES = null
-let plansFetchInFlight = null
-async function ensurePlansLoaded() {
-  if (PLAN_FEATURES && Object.keys(PLAN_FEATURES).length > 0) return PLAN_FEATURES
-  if (plansFetchInFlight) return plansFetchInFlight
-  plansFetchInFlight = (async () => {
-    try {
-      const { data } = await http.get('/api/plans')
-      const arr = Array.isArray(data) ? data : []
-      const map = {}
-      for (const p of arr) {
-        const key = String(p.key || '').toLowerCase()
-        const feats = p && p.features && typeof p.features === 'object' ? p.features : {}
-        if (!key) continue
-        map[key] = {}
-        for (const [fk, fv] of Object.entries(feats)) {
-          const normK = String(fk || '').toLowerCase()
-          const on = fv === true || fv === 'true' || fv === 1
-          map[key][normK] = on
-        }
-      }
-      PLAN_FEATURES = map
-      return PLAN_FEATURES
-    } catch (e) {
-      // Fallback to sensible defaults if fetch fails
-      PLAN_FEATURES = {
-        basic:    { issues: true, equipment: true, systems: false, spaces: false, templates: false, activities: false, tasks: false },
-        standard: { issues: true, equipment: true, systems: false, spaces: true,  templates: true,  activities: true,  tasks: false },
-        premium:  { issues: true, equipment: true, systems: true,  spaces: true,  templates: true,  activities: true,  tasks: true },
-      }
-      return PLAN_FEATURES
-    } finally {
-      plansFetchInFlight = null
-    }
-  })()
-  return plansFetchInFlight
-}
-
-function normalizeFeatureFlags(raw) {
-  const out = {}
-  if (!raw || typeof raw !== 'object') return out
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k) continue
-    const key = k.toLowerCase()
-    if (v === false || v === 'false' || v === 0) { out[key] = false; continue }
-    if (v === true || v === 'true' || v === 1) { out[key] = true; continue }
-  }
-  return out
-}
-
 // Canonical-host redirect.
 //
 // cxma.io / cxma.ai (plus their www subdomains) are marketing-only hosts.
@@ -213,8 +162,6 @@ router.beforeEach(async (to, from) => {
   const auth = useAuthStore()
   const projectStore = useProjectStore()
   const ui = useUiStore()
-    // Ensure plans are loaded for gating decisions
-    try { await ensurePlansLoaded() } catch (e) { /* ignore gating init errors */ }
   // wait briefly for auth bootstrap to complete so guards don't flash unauthenticated
   try { if (typeof auth.waitForAuthReady === 'function') await auth.waitForAuthReady(8000) } catch (e) { /* ignore auth bootstrap timeout */ }
 
@@ -255,19 +202,8 @@ router.beforeEach(async (to, from) => {
   for (const [k, names] of Object.entries(featureRouteMap)) {
     if (names.includes(routeName)) { featureKey = k; break }
   }
-  if (featureKey) {
-    const userFlags = normalizeFeatureFlags(projectStore.currentProject?.subscriptionFeatures)
-    const tier = (projectStore.currentProject?.subscriptionTier || projectStore.currentProject?.subscription || '').toLowerCase()
-    const tierFlags = (tier && PLAN_FEATURES && PLAN_FEATURES[tier]) ? PLAN_FEATURES[tier] : {}
-    // Merge: tier defaults first, then project-specific overrides
-    const inferredPremium = tier === 'premium' || userFlags.tasks === true || userFlags.documents === true || userFlags.templates === true
-    const flags = { ...tierFlags, ...userFlags }
-
-    // Legacy projects can have a stale subscriptionTier (e.g. "basic") while premium-only
-    // flags are enabled. In that case, allow Systems as well.
-    if (inferredPremium) flags.systems = true
-
-    if (flags && flags[featureKey] === false) {
+  if (featureKey && planKeyOf(projectStore.currentProject)) {
+    if (!planIncludes(projectStore.currentProject, featureKey)) {
       const featureName = featureKey.charAt(0).toUpperCase() + featureKey.slice(1)
       ui.showWarning(`${featureName} is not available on your current plan. Upgrade to access it.`, { duration: 4000 })
       return { name: 'project-settings', query: { tab: 'subscription', upgrade: featureKey } }

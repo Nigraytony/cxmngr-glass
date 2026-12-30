@@ -9,18 +9,16 @@ function getPlansArray() {
   return Object.keys(plans || {}).map(k => ({ key: k, ...(plans[k] || {}) }))
 }
 
-function inferTierFromFeatures(subscriptionFeatures) {
-  const f = subscriptionFeatures && typeof subscriptionFeatures === 'object' ? subscriptionFeatures : null
-  if (!f) return ''
-  // Premium-only indicators in this app. Not `ai`: every plan has it.
-  if (f.tasks === true || f.documents === true) return 'premium'
-  // Templates has historically been premium-only in UI; treat as premium.
-  if (f.templates === true) return 'premium'
-  // Standard indicators.
-  if (f.spaces === true || f.activities === true) return 'standard'
-  // Basic indicators.
-  if (f.issues === true || f.equipment === true) return 'basic'
-  return ''
+// Old projects can still say "basic" while their saved features are from a
+// higher plan. Basic itself never has tasks, and has templates with spaces.
+// (The website does the same: src/utils/planAccess.ts.)
+function tierOf(project) {
+  const tier = String(project.subscriptionTier || '').toLowerCase()
+  if (tier === 'standard' || tier === 'premium') return tier
+  const f = project.subscriptionFeatures || {}
+  if (f.tasks === true) return 'premium'
+  if (f.spaces === true && f.templates !== true) return 'standard'
+  return 'basic'
 }
 
 function getPlan(project) {
@@ -32,18 +30,8 @@ function getPlan(project) {
     const byPrice = list.find(p => p.priceId === priceId)
     if (byPrice) return byPrice
   }
-  const tier = String(project.subscriptionTier || '').toLowerCase()
-  const byTier = list.find(p => String(p.key || '').toLowerCase() === tier)
-  // Legacy/backfilled projects can have a stale subscriptionTier but accurate
-  // subscriptionFeatures. Infer tier from premium-only feature flags.
-  const inferredTier = inferTierFromFeatures(project.subscriptionFeatures)
-  if (inferredTier) {
-    const byInferred = list.find(p => String(p.key || '').toLowerCase() === inferredTier)
-    if (byInferred) return byInferred
-  }
-
-  if (byTier) return byTier
-  return list[0]
+  const tier = tierOf(project)
+  return list.find(p => String(p.key || '').toLowerCase() === tier) || list[0]
 }
 
 async function loadProject(projectId) {

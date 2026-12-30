@@ -1,6 +1,8 @@
 // Central plan definitions for feature gating and UI.
 // priceId values can be wired to Stripe price IDs via env vars.
 // `ai` is on every plan: each project brings its own AI key.
+// Basic leaves out Tasks and Systems; above that, plans differ in size.
+// The website keeps a copy of `features` in src/utils/planAccess.ts.
 const priceBasic = process.env.STRIPE_PRICE_BASIC || 'price_basic'
 const priceStandard = process.env.STRIPE_PRICE_STANDARD || 'price_standard'
 const pricePremium = process.env.STRIPE_PRICE_PREMIUM || 'price_premium'
@@ -15,10 +17,10 @@ module.exports = [
       issues: true,
       equipment: true,
        systems: false,
-      spaces: false,
-      templates: false,
-      documents: false,
-      activities: false,
+      spaces: true,
+      templates: true,
+      documents: true,
+      activities: true,
       tasks: false,
       ai: true,
     },
@@ -27,12 +29,12 @@ module.exports = [
       issues: 250,
       equipment: 100,
        systems: 0,
-      spaces: 0,
-      templates: 0,
-      activities: 0,
+      spaces: 50,
+      templates: 100000,
+      activities: 100,
       tasks: 0,
     },
-    summary: 'Core access with limited Issues/Equipment and small team.',
+    summary: 'The core commissioning tools for a small project.',
   },
   {
     key: 'standard',
@@ -42,25 +44,25 @@ module.exports = [
     features: {
       issues: true,
       equipment: true,
-       systems: false,
+       systems: true,
       spaces: true,
-      templates: false,
-      documents: false,
+      templates: true,
+      documents: true,
       activities: true,
-      tasks: false,
+      tasks: true,
       ai: true,
     },
     limits: {
       team: 25,
       issues: 1000,
       equipment: 500,
-       systems: 0,
+       systems: 100000,
       spaces: 100,
-      templates: 0,
+      templates: 100000,
       activities: 500,
-      tasks: 0,
+      tasks: 100000,
     },
-    summary: 'Adds Spaces and Activities, with higher limits.',
+    summary: 'Every tool, with room for most projects.',
   },
   {
     key: 'premium',
@@ -88,6 +90,6 @@ module.exports = [
       activities: 100000,
       tasks: 100000,
     },
-    summary: 'Every feature, with the most generous limits.',
+    summary: 'Every tool, for the largest projects and teams.',
   },
 ]

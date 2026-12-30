@@ -190,6 +190,7 @@ import { useSpacesStore } from '../../stores/spaces'
 import { useProjectStore } from '../../stores/project'
 import { fetchChecklistProgress, type ChecklistProgress } from '../../utils/checklistProgress'
 import { useLocal } from '../../data/offlineGate'
+import { planIncludes } from '../../utils/planAccess'
 
 type TaskRecord = Record<string, any>
 
@@ -203,39 +204,10 @@ const spacesStore = useSpacesStore()
 const tasksLoadingState = computed(() => props.tasksLoading === true)
 
 // ---------------------------------------------------------------------------
-// Feature gating (unchanged from the previous dashboard)
+// Feature gating
 // ---------------------------------------------------------------------------
 
-function normalizeFeatureFlags(raw: any): Record<string, boolean> {
-  const out: Record<string, boolean> = {}
-  if (!raw || typeof raw !== 'object') return out
-  for (const [k, v] of Object.entries(raw)) {
-    if (!k) continue
-    const key = k.toLowerCase()
-    if (v === false || v === 'false' || v === 0) { out[key] = false; continue }
-    if (v === true || v === 'true' || v === 1) { out[key] = true; continue }
-  }
-  return out
-}
-const PLAN_FEATURES: Record<string, Record<string, boolean>> = {
-  basic:    { issues: true, equipment: true, spaces: true, templates: true, activities: true, tasks: true },
-  standard: { issues: true, equipment: true, spaces: true, templates: true, activities: true, tasks: true },
-  premium:  { issues: true, equipment: true, spaces: true, templates: true, activities: true, tasks: true },
-}
-const activeFeatures = computed(() => {
-  const proj: any = projectStore.currentProject || {}
-  const flags = normalizeFeatureFlags(proj.subscriptionFeatures)
-  if (Object.keys(flags).length) return flags
-  const tier = (proj.subscriptionTier || proj.subscription || '').toLowerCase()
-  if (tier && PLAN_FEATURES[tier]) return normalizeFeatureFlags(PLAN_FEATURES[tier])
-  return { issues: true, equipment: true, spaces: true, templates: true, activities: true, tasks: true }
-})
-function featureEnabled(key: string): boolean {
-  const flags = activeFeatures.value
-  const v = flags ? flags[key.toLowerCase()] : undefined
-  if (v === false) return false
-  return true
-}
+const featureEnabled = (key: string) => planIncludes(projectStore.currentProject, key)
 
 onMounted(async () => {
   const pid = projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || ''

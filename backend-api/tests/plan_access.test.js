@@ -56,14 +56,16 @@ describe('Plan access', function () {
     await mongoose.disconnect()
   })
 
-  it('keeps a project on its plan when only the AI flag is on', () => {
+  it('reads the plan from the tier, and recognises old projects', () => {
     for (const key of ['basic', 'standard', 'premium']) {
       assert.strictEqual(getPlan({ stripePriceId: 'price_unknown', subscriptionTier: key, subscriptionFeatures: planOf(key).features }).key, key)
     }
-    // Saved before every plan had AI.
+    // Saved before Basic had more tools.
     assert.strictEqual(getPlan({ subscriptionTier: 'basic', subscriptionFeatures: { issues: true, equipment: true, ai: false } }).key, 'basic')
     // An old premium project whose tier was never updated.
-    assert.strictEqual(getPlan({ subscriptionTier: 'basic', subscriptionFeatures: { issues: true, tasks: true, ai: true } }).key, 'premium')
+    assert.strictEqual(getPlan({ subscriptionTier: 'basic', subscriptionFeatures: { issues: true, spaces: true, templates: true, tasks: true } }).key, 'premium')
+    // An old standard one.
+    assert.strictEqual(getPlan({ subscriptionTier: 'basic', subscriptionFeatures: { spaces: true, activities: true, templates: false } }).key, 'standard')
   })
 
   it('offers AI on every plan, even to projects saved with it off', async () => {
@@ -86,28 +88,26 @@ describe('Plan access', function () {
     }
     const all = getClaudeTools().map((t) => t.name)
     assert.deepStrictEqual(await names('premium'), all)
-    const standard = await names('standard')
-    assert.ok(standard.includes('create_space') && standard.includes('create_activity'))
-    assert.ok(!standard.some((n) => /task|system|template/.test(n)), standard.join())
+    assert.deepStrictEqual(await names('standard'), all)
     const basic = await names('basic')
-    assert.ok(basic.includes('create_issue') && basic.includes('create_equipment') && basic.includes('add_checklist_section'))
-    assert.ok(!basic.some((n) => /task|system|template|space|activit/.test(n)), basic.join())
+    assert.deepStrictEqual(basic, all.filter((n) => !/task|system/.test(n)))
   })
 
   it('refuses Agent calls outside the plan and says why', async () => {
     await use('basic')
-    const [template, content, issue] = await run(
+    const [system, task, template, issue] = await run(
+      ['create_system', { name: 'CHW', tag: 'CHW' }],
+      ['create_task', { name: 'T' }],
       ['create_template', { title: 'T', tag: 'T', type: 'AHU' }],
-      ['add_checklist_section', { record_type: 'template', id: String(new mongoose.Types.ObjectId()), title: 'S' }],
       ['create_issue', { title: 'I', description: 'D' }],
     )
-    assert.match(template.error, /plan doesn't include templates/)
-    assert.match(content.error, /plan doesn't include templates/)
+    assert.match(system.error, /plan doesn't include systems/)
+    assert.match(task.error, /plan doesn't include tasks/)
+    assert.strictEqual(template.success, true)
     assert.strictEqual(issue.success, true)
-    assert.strictEqual(await Template.countDocuments({}), 0)
     const access = await loadAccess(owner.id, projectId)
     const text = await describeLimits(access)
-    assert.match(text, /plan doesn't include tasks, activities, spaces, systems, templates/)
+    assert.match(text, /plan doesn't include tasks, systems, so/)
     assert.ok(!/What this person may do/.test(text), 'the plan is not blamed on the role')
     await use('premium')
     assert.strictEqual(await describeLimits(await loadAccess(owner.id, projectId)), '')
@@ -135,8 +135,8 @@ describe('Plan access', function () {
   })
 
   it('enforces the limits on spaces and activities', async () => {
-    await use('standard')
-    Object.assign(planOf('standard').limits, { spaces: 1, activities: 1 })
+    await use('basic')
+    Object.assign(planOf('basic').limits, { spaces: 1, activities: 1 })
     const space = () => call('post', '/api/spaces', { projectId, tag: 'R', title: 'Room', type: 'Room' })
     const activity = () => call('post', '/api/activities', { projectId, name: 'Visit', type: 'Site Visit Review', startDate: '2026-01-01', endDate: '2026-01-02' })
     for (const create of [space, activity]) {
@@ -146,8 +146,21 @@ describe('Plan access', function () {
       assert.strictEqual(second.status, 402)
       assert.strictEqual(second.body.code, 'PLAN_LIMIT_REACHED')
     }
-    await use('basic')
-    assert.strictEqual((await space()).body.code, 'FEATURE_NOT_IN_PLAN')
-    assert.strictEqual((await activity()).body.code, 'FEATURE_NOT_IN_PLAN')
+    // Moving up a plan makes room again.
+    await use('standard')
+    assert.ok((await space()).status < 300)
+    assert.ok((await activity()).status < 300)
+  })
+
+  it('opens tasks and systems from Standard up', async () => {
+    const codes = async (key) => {
+      await use(key)
+      return Promise.all([`tasks?projectId=${projectId}`, `systems/project/${projectId}`, `templates?projectId=${projectId}`, `spaces?projectId=${projectId}`, `activities?projectId=${projectId}`].map(async (path) => {
+        const r = await call('get', `/api/${path}`)
+        return r.status === 200 ? 'ok' : r.body.code
+      }))
+    }
+    assert.deepStrictEqual(await codes('basic'), ['FEATURE_NOT_IN_PLAN', 'FEATURE_NOT_IN_PLAN', 'ok', 'ok', 'ok'])
+    assert.deepStrictEqual(await codes('standard'), ['ok', 'ok', 'ok', 'ok', 'ok'])
   })
 })

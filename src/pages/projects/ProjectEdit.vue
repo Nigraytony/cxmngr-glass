@@ -2593,6 +2593,7 @@ import BillingCardForm from '../../components/BillingCardForm.vue'
 import Spinner from '../../components/Spinner.vue'
 import AiModelPicker from '../../components/ai/AiModelPicker.vue'
 import type { AiModel, AiProvider } from '../../utils/aiModels'
+import { PLAN_FEATURES } from '../../utils/planAccess'
 // inlineConfirm removed (unused in this file)
 
 const projectStore = useProjectStore()
@@ -2667,8 +2668,7 @@ watch(() => route.query.tab, () => {
 // Recommend a plan for a given feature (simple mapping; adjust as needed)
 function recommendPlanForFeature(f: string) {
   const key = String(f || '').toLowerCase()
-  // For heavier features like templates and activities, recommend standard; for all others, basic
-  const recommendedTier = (key === 'templates' || key === 'activities') ? 'standard' : 'basic'
+  const recommendedTier = PLAN_FEATURES.basic[key] ? 'basic' : 'standard'
   // Try to resolve to a concrete price id from loaded prices
   const byKey = (prices.value || []).find((p: StripePrice) => String(p.key || '') === recommendedTier)
   if (byKey) return String(byKey.id)
