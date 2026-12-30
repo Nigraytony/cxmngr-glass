@@ -67,4 +67,4 @@ async function pruneMessages({ projectId, userId }) {
   await AssistantChatMessage.deleteMany({ _id: { $in: oldest.map((m) => m._id) } })
 }
 
-module.exports = { matchReplies, claimOldReplies, latestMessages, pruneMessages }
+module.exports = { MAX_KEPT_MESSAGES, matchReplies, claimOldReplies, latestMessages, pruneMessages }

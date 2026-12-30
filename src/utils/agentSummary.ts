@@ -108,3 +108,15 @@ export function summarizeSteps(steps: AgentStep[] | undefined): AgentSummary | n
     steps: all,
   }
 }
+
+// "Created equipment failed" reads as if it worked, so name the attempt instead.
+export function attemptedStep(s: AgentStep): string {
+  const words = s.tool.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+export function stepName(s: AgentStep): string {
+  if (s.name) return s.name
+  if (s.kind === 'read' && s.count != null) return `${s.count} found`
+  return s.targets.map((t) => t.name).filter(Boolean).join(', ')
+}

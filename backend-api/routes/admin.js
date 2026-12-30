@@ -27,6 +27,7 @@ const User = require('../models/user');
 const AdminAudit = require('../models/adminAudit');
 const Template = require('../models/template');
 const Task = require('../models/task');
+const { withoutDescription } = require('../utils/taskNotes')
 const TaskTemplate = require('../models/taskTemplate');
 const { sendInviteEmail, sendResetEmail, sendSupportAccessPinEmail } = require('../utils/mailer');
 const { requireObjectIdParam } = require('../middleware/validate')
@@ -1191,7 +1192,6 @@ router.post('/projects/:id/unlink-stripe', requireObjectIdParam('id'), async (re
           const rx = buildSafeRegex(q, { maxLen: 128 })
           filter.$or = [
             { name: { $regex: rx } },
-            { description: { $regex: rx } },
             { notes: { $regex: rx } },
           ];
         }
@@ -1223,7 +1223,7 @@ router.post('/projects/:id/unlink-stripe', requireObjectIdParam('id'), async (re
     // POST /api/admin/tasks - create a new task
     router.post('/tasks', async (req, res) => {
       try {
-        const payload = req.body || {};
+        const payload = withoutDescription(req.body || {});
         const t = new Task(payload);
         await t.save();
         try {
@@ -1266,7 +1266,7 @@ router.post('/projects/:id/unlink-stripe', requireObjectIdParam('id'), async (re
         const before = await Task.findById(req.params.id).lean();
         if (!before) return res.status(404).json({ error: 'Task not found' });
 
-        const updated = await Task.findByIdAndUpdate(req.params.id, patch, { new: true, runValidators: true });
+        const updated = await Task.findByIdAndUpdate(req.params.id, withoutDescription(patch, before.notes), { new: true, runValidators: true });
         if (!updated) return res.status(404).json({ error: 'Task not found' });
 
         try {

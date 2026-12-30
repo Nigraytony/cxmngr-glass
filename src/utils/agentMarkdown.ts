@@ -1,7 +1,7 @@
-import { Marked } from 'marked'
+import { Marked, type Token } from 'marked'
 import DOMPurify from 'dompurify'
 
-function escapeHtml(s: string) {
+export function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
@@ -19,6 +19,11 @@ const ALLOWED_TAGS = [
   'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
   'table', 'thead', 'tbody', 'tr', 'th', 'td',
 ]
+
+/** An Agent reply as its parts, for drawing it somewhere other than a page. */
+export function parseAgentMarkdown(text: string): Token[] {
+  return marked.lexer(String(text || ''))
+}
 
 /** Render an Agent reply to safe HTML. */
 export function renderAgentMarkdown(text: string): string {

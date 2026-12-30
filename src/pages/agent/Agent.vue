@@ -38,6 +38,32 @@
         >
           Unavailable
         </span>
+        <template v-if="agent.messages.length > 0 && !agent.sending">
+          <button
+            type="button"
+            title="Copy chat"
+            aria-label="Copy chat"
+            class="text-white/40 hover:text-white/70 disabled:opacity-40 transition-colors"
+            :disabled="exporting"
+            @click="copyChat"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            title="Download chat as PDF"
+            aria-label="Download chat as PDF"
+            class="text-white/40 hover:text-white/70 disabled:opacity-40 transition-colors"
+            :disabled="exporting"
+            @click="downloadChat"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12M7 11l5 5 5-5M4 20h16" />
+            </svg>
+          </button>
+        </template>
         <button
           v-if="agent.messages.length > 0 && !agent.sending"
           type="button"
@@ -282,10 +308,13 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '../../stores/project'
 import { useAuthStore } from '../../stores/auth'
 import { useAgentStore } from '../../stores/agent'
+import { useUiStore } from '../../stores/ui'
 import http from '../../utils/http'
 import { confirm } from '../../utils/confirm'
 import { openedAsStartPage } from '../../utils/startPage'
 import { renderAgentMarkdown } from '../../utils/agentMarkdown'
+import { chatClipboard, chatEntries } from '../../utils/agentTranscript'
+import { copyFormatted } from '../../utils/clipboard'
 import AgentPlan from '../../components/agent/AgentPlan.vue'
 import AgentStepSummary from '../../components/agent/AgentStepSummary.vue'
 
@@ -294,6 +323,7 @@ const router = useRouter()
 const projectStore = useProjectStore()
 const authStore = useAuthStore()
 const agent = useAgentStore()
+const ui = useUiStore()
 
 const draft = ref('')
 const messagesEl = ref(null)
@@ -481,6 +511,45 @@ function resetInputHeight() {
   if (!inputEl.value) return
   inputEl.value.style.height = 'auto'
 }
+
+// ---------------------------------------------------------------------------
+// Copy and download
+// ---------------------------------------------------------------------------
+
+const exporting = ref(false)
+
+const personName = computed(() => {
+  const u = authStore.user || {}
+  return String(u.name || [u.firstName, u.lastName].filter(Boolean).join(' '))
+})
+
+async function exportChat(failed, run) {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    await run(currentProjectName.value)
+  } catch (e) {
+    ui.showError(e, failed)
+  } finally {
+    exporting.value = false
+  }
+}
+
+const copyChat = () => exportChat("Couldn't copy the chat", async (projectName) => {
+  await copyFormatted(agent.wholeChat(currentProjectId.value).then((m) => chatClipboard(m, { projectName, personName: personName.value })))
+  ui.showSuccess('Chat copied')
+})
+
+const downloadChat = () => exportChat("Couldn't create the PDF", async (projectName) => {
+  const project = projectStore.currentProject
+  const messages = await agent.wholeChat(currentProjectId.value)
+  const [{ generateAgentChatPdf }, { deliverPdfBytes, reportFileName }] = await Promise.all([
+    import('../../reports/definitions/agentChat'),
+    import('../../reports/core/deliver'),
+  ])
+  const bytes = await generateAgentChatPdf(chatEntries(messages, personName.value), { projectName, project })
+  deliverPdfBytes(bytes, reportFileName(['agent-chat', projectName]))
+})
 
 // ---------------------------------------------------------------------------
 // Clear

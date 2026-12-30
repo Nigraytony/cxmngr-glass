@@ -29,7 +29,6 @@ export const ACTIVITY_REPORT_SECTIONS: SectionDef[] = [
 
 export const TASK_REPORT_SECTIONS: SectionDef[] = [
   { key: 'details', label: 'Details' },
-  { key: 'description', label: 'Description' },
   { key: 'notes', label: 'Notes' },
   { key: 'subtasks', label: 'Subtasks' },
   { key: 'costs', label: 'Costs', enabled: false },

@@ -8,7 +8,6 @@ const taskSchema = new mongoose.Schema({
     wbs: { type: String, default: null },
     projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Project' },
     name: { type: String, required: true },
-    description: { type: String, default: '' },
     notes: { type: String, default: '' },
     start: { type: Date },
     end: { type: Date },

@@ -18,6 +18,7 @@ const crud = (one, many) => ({
 const TOOL_PERMISSIONS = {
   get_project_summary: [], // counts only what the person may read
   ...crud('task', 'tasks'),
+  get_task: ['tasks.read'],
   ...crud('activity', 'activities'),
   get_activity: ['activities.read'],
   ...crud('equipment', 'equipment'),

@@ -763,9 +763,6 @@
                             {{ t.name }}
                           </div>
                         </div>
-                        <div class="text-xs text-white/70">
-                          {{ t.description || '' }}
-                        </div>
                         <div
                           v-if="t.activityId"
                           :class="['text-xs text-white/60 mt-0.5', hasChildren(t) ? 'pl-8' : '']"
@@ -1229,7 +1226,7 @@
           <p class="text-xs text-white/60 break-words">
             Uploading will import tasks into the current project. Rows with matching <span class="font-mono">taskId</span> update existing tasks. Header suggestions:
             <span class="font-mono break-all block">
-              taskId,wbs,name,description,start,finish,duration,percentComplete,status,notes,tags,dependencies
+              taskId,wbs,name,start,finish,duration,percentComplete,status,notes,tags,dependencies
             </span>
           </p>
         </div>
@@ -2961,7 +2958,7 @@ async function downloadTasksCsv() {
       return
     }
 
-    const headers = ['taskId', 'wbs', 'name', 'description', 'start', 'finish', 'duration', 'percentComplete', 'status', 'notes', 'tags', 'dependencies']
+    const headers = ['taskId', 'wbs', 'name', 'start', 'finish', 'duration', 'percentComplete', 'status', 'notes', 'tags', 'dependencies']
     const lines = [headers.map(csvEscape).join(',')]
 
     for (const task of rows) {
@@ -2969,7 +2966,6 @@ async function downloadTasksCsv() {
         exportTaskId(task?.taskId, task?._id),
         String(task?.wbs || '').trim(),
         String(task?.name || task?.title || '').trim(),
-        String(task?.description || '').trim(),
         taskCsvDate(task?.start || task?.startDate || task?.start_date),
         taskCsvDate(task?.end || task?.finish || task?.endDate || task?.finish_date),
         task?.duration ?? '',
@@ -3425,7 +3421,7 @@ const filtered = computed(() => {
       const haystack = [
         t?.name,
         t?.title, // some payloads use title instead of name
-        t?.description
+        t?.notes
       ].map(v => String(v || '').toLowerCase()).join(' ')
       return terms.every(term => haystack.includes(term))
     })
@@ -3484,7 +3480,6 @@ const autoTagTaskItems = computed(() => {
       start: t?.start || null,
       finish: t?.end || t?.finish || null,
       duration: t?.duration ?? null,
-      description: String(t?.description || '').trim(),
       notes: String(t?.notes || '').trim(),
       dependencies: Array.isArray(t?.dependencies) ? t.dependencies : [],
     }

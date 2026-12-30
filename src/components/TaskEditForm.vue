@@ -345,7 +345,6 @@ const ui = useUiStore()
 const task = ref({
   name: '',
   wbs: '',
-  description: '',
   notes: '',
   start: '',
   end: '',

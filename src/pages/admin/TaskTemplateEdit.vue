@@ -295,7 +295,7 @@
           :disabled="form.sourceType !== 'csv'"
         />
         <div class="text-xs text-white/60">
-          Header suggestions: <span class="font-mono">taskId,wbs,name,description,start,finish,duration,percentComplete,status,notes,tags,dependencies</span>
+          Header suggestions: <span class="font-mono">taskId,wbs,name,start,finish,duration,percentComplete,status,notes,tags,dependencies</span>
         </div>
       </div>
 
@@ -772,7 +772,6 @@ function downloadSampleCsv() {
     'taskId',
     'wbs',
     'name',
-    'description',
     'start',
     'finish',
     'duration',
@@ -784,11 +783,11 @@ function downloadSampleCsv() {
   ]
 
   const rows: Array<Array<string | number>> = [
-    [1, '1', 'PROJECT NAME (Proj #)', 'Root summary', '2025-01-01T09:00:00', '2025-01-02T09:00:00', 1, 0, 'Not Started', '', 'project', ''],
-    [2, '1.1', 'DESIGN', 'Design phase', '2025-01-02T09:00:00', '2025-01-10T09:00:00', 8, 0, 'Not Started', '', 'design', ''],
-    [3, '1.1.1', 'Project Start', 'Milestone', '2025-01-02T09:00:00', '2025-01-02T09:00:00', 1, 0, 'Not Started', 'Milestone row', 'milestone;phase1', ''],
-    [4, '1.1.2', 'Basis of Design (BoD)', 'Document review', '2025-01-03T09:00:00', '2025-01-03T17:00:00', 1, 0, 'Not Started', 'Review docs', 'review', '3'],
-    [5, '1.1.3', 'Design Review 1', 'Review meeting', '2025-01-04T09:00:00', '2025-01-04T12:00:00', 1, 0, 'Not Started', '', 'meeting', '4'],
+    [1, '1', 'PROJECT NAME (Proj #)', '2025-01-01T09:00:00', '2025-01-02T09:00:00', 1, 0, 'Not Started', 'Root summary', 'project', ''],
+    [2, '1.1', 'DESIGN', '2025-01-02T09:00:00', '2025-01-10T09:00:00', 8, 0, 'Not Started', 'Design phase', 'design', ''],
+    [3, '1.1.1', 'Project Start', '2025-01-02T09:00:00', '2025-01-02T09:00:00', 1, 0, 'Not Started', 'Milestone', 'milestone;phase1', ''],
+    [4, '1.1.2', 'Basis of Design (BoD)', '2025-01-03T09:00:00', '2025-01-03T17:00:00', 1, 0, 'Not Started', 'Document review', 'review', '3'],
+    [5, '1.1.3', 'Design Review 1', '2025-01-04T09:00:00', '2025-01-04T12:00:00', 1, 0, 'Not Started', 'Review meeting', 'meeting', '4'],
   ]
 
   const csvEscape = (value: unknown) => {

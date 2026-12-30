@@ -6,7 +6,7 @@
       class="rounded-lg border border-red-400/30 bg-red-500/10 text-red-300 px-3 py-2 space-y-1"
     >
       <li v-for="(s, i) in summary.failures" :key="i" class="break-words">
-        {{ attempted(s) }} failed<template v-if="stepName(s)"> · {{ stepName(s) }}</template>: {{ s.error }}
+        {{ attemptedStep(s) }} failed<template v-if="stepName(s)"> · {{ stepName(s) }}</template>: {{ s.error }}
       </li>
     </ul>
 
@@ -45,7 +45,7 @@
           class="break-words"
           :class="{ 'text-red-300': !s.success, 'text-white/50': s.success && s.kind === 'read' }"
         >
-          {{ s.success ? s.label : `${attempted(s)} failed` }}<template v-if="stepName(s)"> · {{ stepName(s) }}</template><template v-if="s.detail"> — {{ s.detail }}</template>
+          {{ s.success ? s.label : `${attemptedStep(s)} failed` }}<template v-if="stepName(s)"> · {{ stepName(s) }}</template><template v-if="s.detail"> — {{ s.detail }}</template>
         </li>
       </ol>
     </details>
@@ -55,7 +55,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { summarizeSteps } from '../../utils/agentSummary'
+import { attemptedStep, stepName, summarizeSteps } from '../../utils/agentSummary'
 
 const props = defineProps({
   steps: { type: Array, default: () => [] },
@@ -72,16 +72,4 @@ const stepsLabel = computed(() => {
   const n = summary.value.steps.length
   return n === 1 ? 'Show 1 step' : `Show all ${n} steps`
 })
-
-// "Created equipment failed" reads as if it worked, so name the attempt instead.
-function attempted(s) {
-  const words = s.tool.replace(/_/g, ' ')
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
-function stepName(s) {
-  if (s.name) return s.name
-  if (s.kind === 'read' && s.count != null) return `${s.count} found`
-  return s.targets.map((t) => t.name).filter(Boolean).join(', ')
-}
 </script>

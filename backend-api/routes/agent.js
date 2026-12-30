@@ -26,7 +26,7 @@ const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
 const { ProviderError, projectConnection } = require('../utils/ai')
 const Project = require('../models/project')
-const { latestMessages } = require('../utils/agentChats')
+const { latestMessages, MAX_KEPT_MESSAGES } = require('../utils/agentChats')
 const AgentRun = require('../models/agentRun')
 const { stepsFromStorage } = require('../utils/agentSteps')
 const { RunError, startRun, stopRun, findActiveRun, deleteChat, runForClient } = require('../utils/agentRuns')
@@ -149,7 +149,7 @@ router.get(
     try {
       const projectId = req.agentProjectId
       const rawLimit = parseInt(req.query && req.query.limit) || 50
-      const limit = Math.min(100, Math.max(1, rawLimit))
+      const limit = Math.min(MAX_KEPT_MESSAGES, Math.max(1, rawLimit))
 
       // The run first: if it finishes in between, its reply is in the messages.
       const run = await findActiveRun(projectId, req.agentUserId)
