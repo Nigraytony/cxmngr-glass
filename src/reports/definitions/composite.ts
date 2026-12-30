@@ -106,7 +106,9 @@ function drawLoadFailure(rd: ReportDoc) {
 
 function resolveTableColumns(block: ComposerBlock) {
   const defs = ENTITY_COLUMNS[String(block.entity)] || []
-  const keys = Array.isArray(block.columns) && block.columns.length ? block.columns : defaultColumnKeys(defs)
+  let keys = Array.isArray(block.columns) && block.columns.length ? block.columns : defaultColumnKeys(defs)
+  // Reports saved when tasks had a description: its text is in the notes now.
+  if (block.entity === 'tasks') keys = [...new Set(keys.map((k: string) => (k === 'description' ? 'notes' : k)))]
   return columnsForKeys(defs, keys)
 }
 

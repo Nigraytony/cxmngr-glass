@@ -16,6 +16,7 @@ const { XMLParser } = require('fast-xml-parser');
 const TaskTemplate = require('../models/taskTemplate');
 const sanitizeHtml = require('sanitize-html');
 const { buildSafeRegex } = require('../utils/search')
+const { joinNotes, withoutDescription } = require('../utils/taskNotes')
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock')
 const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog')
 
@@ -460,7 +461,6 @@ async function importMsProjectXml({ projectId, xml }) {
       projectId: projectId,
       taskId: uid ? `T-${String(uid)}` : undefined,
       name: String(name || `Task ${uid || ''}`).trim(),
-      description: '',
       notes: typeof notes === 'object' ? JSON.stringify(notes) : (notes || ''),
       start: start ? new Date(start) : null,
       end: finish ? new Date(finish) : null,
@@ -643,8 +643,7 @@ async function importCsvTasks({ projectId, csv }) {
     const wbs = String(get(r, 'wbs') || get(r, 'outlinenumber') || '').trim() || null
     const start = safeParseDate(get(r, 'start'))
     const finish = safeParseDate(get(r, 'finish') || get(r, 'end'))
-    const notes = String(get(r, 'notes') || '').trim()
-    const description = String(get(r, 'description') || '').trim()
+    const notes = joinNotes(get(r, 'description'), get(r, 'notes'))
     const status = String(get(r, 'status') || '').trim() || 'Not Started'
     const percentCompleteRaw = String(get(r, 'percentcomplete') || '').trim()
     const percentComplete = percentCompleteRaw && Number.isFinite(Number(percentCompleteRaw)) ? Number(percentCompleteRaw) : 0
@@ -662,7 +661,6 @@ async function importCsvTasks({ projectId, csv }) {
     const doc = {
       taskId,
       name: String(name || `Task ${taskId || i}`).trim(),
-      description,
       notes,
       start,
       end: finish,
@@ -678,9 +676,6 @@ async function importCsvTasks({ projectId, csv }) {
 
     try {
       if (typeof doc.name === 'string') doc.name = doc.name.slice(0, 300)
-      if (typeof doc.description === 'string') {
-        doc.description = sanitizeHtml(String(doc.description), { allowedTags: [], allowedAttributes: {} }).trim().slice(0, 50_000)
-      }
       if (typeof doc.notes === 'string') {
         doc.notes = sanitizeHtml(String(doc.notes), { allowedTags: [], allowedAttributes: {} }).trim().slice(0, 50_000)
       }
@@ -747,16 +742,13 @@ function subtreeWbsPrefix(wbs) {
 // Create a new task (project-scoped)
 router.post('/', auth, requireFeature('tasks'), async (req, res) => {
   try {
-    const payload = (req.body && typeof req.body === 'object') ? { ...req.body } : {}
+    const payload = withoutDescription((req.body && typeof req.body === 'object') ? req.body : {})
     delete payload.logs // written by the server
     const projectId = payload.projectId
     if (!projectId) return res.status(400).send({ error: 'projectId is required' })
     if (!isObjectId(projectId)) return res.status(400).send({ error: 'Invalid projectId' })
 
     // Sanitize free-form text fields to reduce XSS risk
-    if (typeof payload.description === 'string') {
-      payload.description = sanitizeHtml(String(payload.description), { allowedTags: [], allowedAttributes: {} }).trim()
-    }
     if (typeof payload.notes === 'string') {
       payload.notes = sanitizeHtml(String(payload.notes), { allowedTags: [], allowedAttributes: {} }).trim()
     }
@@ -933,7 +925,6 @@ router.post('/import-template', auth, requireFeature('tasks'), async (req, res) 
 		    if (qrx) {
 		      filter.$or = [
 		        { name: { $regex: qrx } },
-	        { description: { $regex: qrx } },
 	        { notes: { $regex: qrx } },
 	      ];
 	    }
@@ -1015,7 +1006,7 @@ router.patch('/subtree/:id', auth, requireObjectIdParam('id'), loadTaskProjectId
 // Update a task by ID (requires permission on the task's project)
 router.patch('/:id', auth, requireObjectIdParam('id'), loadTaskProjectId, requireFeature('tasks'), async (req, res) => {
   try {
-    const incoming = pickTaskPayload(req.body)
+    let incoming = pickTaskPayload(req.body)
     // Never allow changing ownership via generic patch
     delete incoming.projectId
 
@@ -1029,10 +1020,8 @@ router.patch('/:id', auth, requireObjectIdParam('id'), loadTaskProjectId, requir
     await runMiddleware(req, res, requirePermission('tasks.update', { projectParam: 'projectId' }));
     await runMiddleware(req, res, requireActiveProject);
 
+    incoming = withoutDescription(incoming, task.notes)
     // Sanitize free-form text fields to reduce XSS risk
-    if (typeof incoming.description === 'string') {
-      incoming.description = sanitizeHtml(String(incoming.description), { allowedTags: [], allowedAttributes: {} }).trim()
-    }
     if (typeof incoming.notes === 'string') {
       incoming.notes = sanitizeHtml(String(incoming.notes), { allowedTags: [], allowedAttributes: {} }).trim()
     }

@@ -234,17 +234,25 @@ const TOOLS = [
     description: 'List tasks for the current project. Returns id, name, status, wbs, start, and end for each task.',
     properties: {
       status: { type: 'string', enum: taskStatusesPublic, description: `Filter by status. One of: ${taskStatusesPublic.join(', ')}.` },
-      search: { type: 'string', description: 'Search by task name (partial match)' },
+      search: { type: 'string', description: 'Search in task names and notes (partial match)' },
       limit: { type: 'number', description: 'Max results (default 20, max 50)' },
     },
     required: [],
+  },
+  {
+    name: 'get_task',
+    description: 'Fetch one task with its notes. Use this to answer questions about a task, and before changing its notes.',
+    properties: {
+      id: { type: 'string', description: 'Task _id (required)' },
+    },
+    required: ['id'],
   },
   {
     name: 'create_task',
     description: 'Create a new task in the current project.',
     properties: {
       name: { type: 'string', description: 'Task name (required)' },
-      description: { type: 'string', description: 'Task description' },
+      notes: { type: 'string', description: 'Notes: what the task involves and anything the team should know. Plain text.' },
       status: { type: 'string', enum: taskStatusesPublic, description: `Status. One of: ${taskStatusesPublic.join(', ')}. Defaults to Not Started.` },
       wbs: { type: 'string', description: 'WBS code (e.g., 1.1, 2.3.1)' },
       start: { type: 'string', description: 'Start date in ISO 8601 format (e.g., 2026-04-20). Leave out when it is not known: the task then has no date.' },
@@ -258,7 +266,7 @@ const TOOLS = [
     properties: {
       id: { type: 'string', description: 'Task _id (required)' },
       name: { type: 'string', description: 'New name' },
-      description: { type: 'string', description: 'New description' },
+      notes: { type: 'string', description: 'New notes, in plain text. They replace what is there and the team may have written in them: read them with get_task first and send back everything that should stay.' },
       status: { type: 'string', enum: taskStatusesPublic, description: `New status. One of: ${taskStatusesPublic.join(', ')}.` },
       wbs: { type: 'string', description: 'New WBS code' },
       start: { type: 'string', description: 'New start date (ISO 8601), or "TBD" to remove it' },
@@ -866,7 +874,7 @@ function getClaudeTools() {
 function getToolLabel(toolName) {
   const labels = {
     get_project_summary: 'Project summary',
-    list_tasks: 'Listed tasks', create_task: 'Created task', update_task: 'Updated task', delete_task: 'Deleted task',
+    list_tasks: 'Listed tasks', get_task: 'Read task', create_task: 'Created task', update_task: 'Updated task', delete_task: 'Deleted task',
     list_activities: 'Listed activities', get_activity: 'Read activity', create_activity: 'Created activity', update_activity: 'Updated activity', delete_activity: 'Deleted activity',
     list_equipment: 'Listed equipment', get_equipment: 'Read equipment', create_equipment: 'Created equipment', update_equipment: 'Updated equipment', delete_equipment: 'Deleted equipment',
     create_equipment_from_template: 'Created equipment from template', apply_template_to_equipment: 'Applied template to equipment',
@@ -1043,8 +1051,8 @@ const SUMMARY_FIELDS = ['_id', 'tag', 'taskId', 'number', 'name', 'title', 'type
 function compactForModel(toolName, result) {
   if (!result || typeof result !== 'object') return result
   if (!result.success) return { success: false, error: result.error || 'failed' }
-  // get_activity is used to edit the description HTML in place: keep it whole.
-  if (toolName === 'get_activity') return result
+  // These are read to edit a text in place: keep them whole.
+  if (toolName === 'get_activity' || toolName === 'get_task') return result
   const out = { success: true }
   for (const [k, v] of Object.entries(result)) {
     if (k === 'success') continue
@@ -1106,9 +1114,16 @@ async function executeTool(toolName, toolInput, context) {
       case 'list_tasks': {
         const q = { projectId, deleted: { $ne: true } }
         if (input.status) q.status = input.status
-        if (input.search) q.$or = [{ name: { $regex: str(input.search, 100), $options: 'i' } }]
+        if (input.search) q.$or = ['name', 'notes'].map((f) => ({ [f]: { $regex: str(input.search, 100), $options: 'i' } }))
         const tasks = await Task.find(q).select('_id taskId name status wbs start end').sort({ wbs: 1, createdAt: -1 }).limit(limit).lean()
         return { success: true, count: tasks.length, records: tasks }
+      }
+      case 'get_task': {
+        if (!input.id || !isObjectId(input.id)) return { success: false, error: 'Valid id is required' }
+        const task = await Task.findOne({ _id: input.id, projectId, deleted: { $ne: true } })
+          .select('taskId name notes status percentComplete wbs start end duration dependencies tags activityId').lean()
+        if (!task) return { success: false, error: 'Task not found in this project' }
+        return { success: true, record: task }
       }
       case 'create_task': {
         if (!input.name) return { success: false, error: 'name is required' }
@@ -1116,7 +1131,7 @@ async function executeTool(toolName, toolInput, context) {
         const task = new Task({
           projectId,
           name: str(input.name, 200),
-          description: str(input.description, 5000),
+          notes: str(input.notes, 50_000),
           status: input.status || 'Not Started',
           wbs: input.wbs ? str(input.wbs, 20) : undefined,
           ...dates,
@@ -1132,7 +1147,7 @@ async function executeTool(toolName, toolInput, context) {
         if (!existing) return { success: false, error: 'Task not found in this project' }
         const fields = {}
         if (input.name) fields.name = str(input.name, 200)
-        if (input.description !== undefined) fields.description = str(input.description, 5000)
+        if (input.notes !== undefined) fields.notes = str(input.notes, 50_000)
         if (input.status) fields.status = input.status
         if (input.wbs) fields.wbs = str(input.wbs, 20)
         Object.assign(fields, readTaskDates(input))

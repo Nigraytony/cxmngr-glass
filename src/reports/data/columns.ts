@@ -117,7 +117,6 @@ export const TASK_COLUMNS: ColumnDef[] = [
   { key: 'duration', label: 'Duration', weight: 0.7, enabled: false },
   { key: 'assignee', label: 'Assignee', accessor: taskAssignee },
   { key: 'totalCost', label: 'Cost', weight: 0.8, enabled: false, accessor: r => money(r?.totalCost) },
-  { key: 'description', label: 'Description', weight: 2, enabled: false, accessor: r => htmlToText(r?.description) },
   { key: 'notes', label: 'Notes', weight: 2, enabled: false, accessor: r => htmlToText(r?.notes) },
   { key: 'tags', label: 'Tags', enabled: false },
 ]

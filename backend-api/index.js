@@ -337,6 +337,11 @@ if (require.main === module) {
   // server left unfinished (deploy, crash).
   const agentRuns = require('./utils/agentRuns');
   agentRuns.startWorker();
+  mongoose.connection.once('open', () => {
+    require('./utils/taskNotes').moveDescriptionsToNotes()
+      .then((n) => { if (n) console.log(`[tasks] moved the description of ${n} tasks into their notes`); })
+      .catch((err) => console.error('[tasks] moving descriptions failed', err && err.message));
+  });
   installShutdownHandlers(server, { onDrain: agentRuns.shutdown });
 }
 

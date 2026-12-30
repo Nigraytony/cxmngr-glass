@@ -50,7 +50,6 @@ export async function generateTaskPdf(
       { label: 'Tags', value: (Array.isArray(task.tags) ? task.tags : []).join(', ') },
     ])
   }
-  if (on('description')) paragraph('Description', task.description)
   if (on('notes')) paragraph('Notes', task.notes)
   if (on('subtasks') && task.subtasks?.length) {
     drawBrandHeading(rd, 'Subtasks', undefined, 13)

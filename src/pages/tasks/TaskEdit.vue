@@ -471,7 +471,6 @@ function makeBlankTask() {
   return {
     name: '',
     wbs: '',
-    description: '',
     notes: '',
     start: '',
     end: '',
@@ -733,7 +732,6 @@ async function suggestTaskTags() {
       status: String(task.value.status || '').trim(),
       percentComplete: Number(task.value.percentComplete || 0),
       assignee: String(task.value.assignee || '').trim(),
-      description: String(task.value.description || '').trim(),
       notes: String(task.value.notes || '').trim(),
     }
     const allowed = Array.isArray(projectStore.currentProject?.tags) ? projectStore.currentProject?.tags : []

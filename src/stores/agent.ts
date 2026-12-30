@@ -34,6 +34,10 @@ interface AgentRun {
   rev: number
 }
 
+// How much of the chat the page loads, and how much the server keeps.
+const HISTORY_LIMIT = 50
+const KEPT_MESSAGES = 300
+
 const POLL_MS = 1500
 const MAX_RETRY_MS = 15_000
 
@@ -62,6 +66,18 @@ export const useAgentStore = defineStore('agent', () => {
 
   function generateId() {
     return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  }
+
+  function readMessages(data: any): AgentMessage[] {
+    const raw = Array.isArray(data?.messages) ? data.messages : []
+    return raw.map((m: Record<string, unknown>) => ({
+      id: String(m._id || generateId()),
+      role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+      content: String(m.content || ''),
+      toolResults: Array.isArray(m.toolResults) ? (m.toolResults as AgentStep[]) : [],
+      plan: Array.isArray(m.plan) ? (m.plan as PlanStep[]) : [],
+      createdAt: m.createdAt ? new Date(m.createdAt as string) : new Date(),
+    }))
   }
 
   function patchMessage(id: string, patch: Partial<AgentMessage>) {
@@ -126,17 +142,9 @@ export const useAgentStore = defineStore('agent', () => {
     loadingHistory.value = true
     error.value = ''
     try {
-      const { data } = await http.get('/api/agent/history', { params: { projectId, limit: 50 } })
+      const { data } = await http.get('/api/agent/history', { params: { projectId, limit: HISTORY_LIMIT } })
       if (mine !== view) return
-      const raw = Array.isArray(data?.messages) ? data.messages : []
-      messages.value = raw.map((m: Record<string, unknown>) => ({
-        id: String(m._id || generateId()),
-        role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
-        content: String(m.content || ''),
-        toolResults: Array.isArray(m.toolResults) ? (m.toolResults as AgentStep[]) : [],
-        plan: Array.isArray(m.plan) ? (m.plan as PlanStep[]) : [],
-        createdAt: m.createdAt ? new Date(m.createdAt as string) : new Date(),
-      }))
+      messages.value = readMessages(data)
       if (data?.run) void follow(projectId, data.run)
     } catch (e) {
       if (mine !== view) return
@@ -148,6 +156,13 @@ export const useAgentStore = defineStore('agent', () => {
         loadingHistory.value = false
       }
     }
+  }
+
+  /** The whole conversation, for a copy or a PDF; the page may show only its latest part. */
+  async function wholeChat(projectId: string): Promise<AgentMessage[]> {
+    if (messages.value.length < HISTORY_LIMIT) return messages.value
+    const { data } = await http.get('/api/agent/history', { params: { projectId, limit: KEPT_MESSAGES } })
+    return readMessages(data)
   }
 
   /** Start a job. False when it could not be started, so the draft can be kept. */
@@ -239,5 +254,5 @@ export const useAgentStore = defineStore('agent', () => {
   const auth = useAuthStore()
   watch(() => auth.user?._id || auth.user?.id, clear, { flush: 'sync' })
 
-  return { messages, sending, running, stopping, loadingHistory, error, loadedProjectId, loadHistory, send, stop, clear, deleteHistory }
+  return { messages, sending, running, stopping, loadingHistory, error, loadedProjectId, loadHistory, wholeChat, send, stop, clear, deleteHistory }
 })
