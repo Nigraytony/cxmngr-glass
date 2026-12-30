@@ -156,21 +156,11 @@
                   AI is not ready for this project
                 </div>
                 <div class="mt-1 text-sm text-amber-100/90">
-                  <span v-if="aiStatus.ai.reason === 'FEATURE_NOT_IN_PLAN'">Upgrade to the Premium plan to enable AI.</span>
-                  <span v-else-if="aiStatus.ai.reason === 'AI_DISABLED'">AI is disabled for this project.</span>
-                  <span v-else>AI needs an API key (project key or server key fallback) to operate.</span>
+                  <span v-if="aiStatus.ai.reason === 'AI_DISABLED'">AI is disabled for this project.</span>
+                  <span v-else>This project needs its own AI key. A project admin can add one in Project Settings → AI.</span>
                 </div>
                 <div class="mt-3 flex flex-wrap items-center gap-2">
                   <button
-                    v-if="aiStatus.ai.reason === 'FEATURE_NOT_IN_PLAN'"
-                    type="button"
-                    class="px-3 h-9 rounded-lg bg-white/15 border border-white/20 hover:bg-white/20 text-sm text-white"
-                    @click="openProjectSettings('subscription', 'ai')"
-                  >
-                    View plans
-                  </button>
-                  <button
-                    v-else
                     type="button"
                     class="px-3 h-9 rounded-lg bg-white/15 border border-white/20 hover:bg-white/20 text-sm text-white"
                     @click="openProjectSettings('settings')"
@@ -310,13 +300,13 @@ function openFullAssistant() {
   router.push({ name: 'assistant' })
 }
 
-function openProjectSettings(tab: 'settings' | 'subscription', upgradeFeature?: string) {
+function openProjectSettings(tab: 'settings' | 'subscription') {
   const projectId = String(assistant.context?.projectId || '').trim()
   assistant.close()
   router.push({
     name: 'project-settings',
     params: { id: projectId || undefined },
-    query: { tab, ...(upgradeFeature ? { upgrade: upgradeFeature } : {}) },
+    query: { tab },
   })
 }
 

@@ -63,8 +63,6 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   const canUseAi = computed(() => {
     const p: any = currentProject.value || {}
-    const planAllowsAi = tierKey.value === 'premium' || p?.subscriptionFeatures?.ai === true
-    if (!planAllowsAi) return false
     const enabled = p?.ai?.enabled
     return enabled !== false
   })

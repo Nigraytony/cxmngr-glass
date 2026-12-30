@@ -91,7 +91,7 @@
       </p>
     </div>
 
-    <!-- Not available (no AI configured or not premium) -->
+    <!-- Not available (no AI configured) -->
     <div v-else-if="aiStatus === 'unavailable'" class="flex-1 flex flex-col items-center justify-center gap-4 p-8">
       <img
         src="/avatars/neutral.png"
@@ -378,8 +378,7 @@ async function checkAiStatus() {
     } else {
       aiStatus.value = 'unavailable'
       const reason = data && data.ai && data.ai.reason
-      if (reason === 'FEATURE_NOT_IN_PLAN') unavailableReason.value = 'The Agent requires a Premium plan.'
-      else if (reason === 'AI_DISABLED') unavailableReason.value = 'AI is disabled for this project. Enable it in Project Settings → AI.'
+      if (reason === 'AI_DISABLED') unavailableReason.value = 'AI is disabled for this project. Enable it in Project Settings → AI.'
       else if (reason === 'AI_NOT_CONFIGURED') unavailableReason.value = `This project needs its own ${data.ai.providerLabel} API key. A project admin can add one in Project Settings → AI.`
       else if (reason === 'AI_NO_MODEL') unavailableReason.value = 'No AI model is selected. Choose one in Project Settings → AI.'
       else unavailableReason.value = 'AI is not available for this project.'

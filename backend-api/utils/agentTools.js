@@ -1075,19 +1075,37 @@ function activitiesSeenBy(access) {
   return access ? visibleActivities(access.user, access.project) : {}
 }
 
+const COUNTS = {
+  spaces: (projectId) => Space.countDocuments({ project: projectId }),
+  systems: (projectId) => System.countDocuments({ projectId }),
+  templates: (projectId) => Template.countDocuments({ projectId }),
+  equipment: (projectId) => Equipment.countDocuments({ projectId }),
+  tasks: (projectId) => Task.countDocuments({ projectId, deleted: { $ne: true } }),
+  activities: (projectId, access) => Activity.countDocuments({ projectId, ...activitiesSeenBy(access) }),
+  issues: (projectId) => Issue.countDocuments({ projectId }),
+}
+
+function countKind(kind, projectId, access) {
+  return COUNTS[kind](projectId, access)
+}
+
+// Tools that add one record, and its kind. create_equipment_from_template adds
+// several, so it checks for itself.
+const CREATES = {
+  create_task: 'tasks',
+  create_activity: 'activities',
+  create_equipment: 'equipment',
+  create_issue: 'issues',
+  create_space: 'spaces',
+  create_system: 'systems',
+  create_template: 'templates',
+  create_template_from_preset: 'templates',
+}
+
 /** How many records of each kind the project has; with `access`, only the kinds the person may see. */
 async function countRecords(projectId, access) {
-  const counts = {
-    spaces: () => Space.countDocuments({ project: projectId }),
-    systems: () => System.countDocuments({ projectId }),
-    templates: () => Template.countDocuments({ projectId }),
-    equipment: () => Equipment.countDocuments({ projectId }),
-    tasks: () => Task.countDocuments({ projectId, deleted: { $ne: true } }),
-    activities: () => Activity.countDocuments({ projectId, ...activitiesSeenBy(access) }),
-    issues: () => Issue.countDocuments({ projectId }),
-  }
-  const entries = await Promise.all(Object.entries(counts).map(async ([kind, count]) => (
-    !access || await access.can(`${kind}.read`) ? [kind, await count()] : null
+  const entries = await Promise.all(Object.keys(COUNTS).map(async (kind) => (
+    !access || await access.can(`${kind}.read`) ? [kind, await countKind(kind, projectId, access)] : null
   )))
   return Object.fromEntries(entries.filter(Boolean))
 }
@@ -1102,7 +1120,14 @@ async function executeTool(toolName, toolInput, context) {
   const input = toolInput || {}
   const limit = Math.min(50, Math.max(1, parseInt(input.limit) || 20))
 
+  // Without `takeRoom` (seeds, tests) plan limits don't apply.
+  const planProblem = (kind, wanted) => (context.takeRoom ? context.takeRoom(kind, wanted) : '')
+
   try {
+    if (CREATES[toolName]) {
+      const full = await planProblem(CREATES[toolName], 1)
+      if (full) return { success: false, error: full }
+    }
     switch (toolName) {
 
       // ── PROJECT OVERVIEW ────────────────────────────────────────────
@@ -1306,6 +1331,9 @@ async function executeTool(toolName, toolInput, context) {
         const tags = items.map((it) => str(it.tag, 80).trim())
         const existing = await Equipment.find({ projectId, tag: { $in: tags } }).select('_id tag').lean()
         const taken = new Map(existing.map((e) => [String(e.tag).toLowerCase(), e]))
+        const fresh = new Set(tags.map((t) => t.toLowerCase()).filter((t) => !taken.has(t)))
+        const full = fresh.size ? await planProblem('equipment', fresh.size) : ''
+        if (full) return { success: false, error: full }
         const created = []
         const skipped = []
         for (const it of items) {
@@ -1666,6 +1694,7 @@ async function executeTool(toolName, toolInput, context) {
 module.exports = {
   getClaudeTools,
   executeTool,
+  countKind,
   countRecords,
   getRecordName,
   getToolLabel,

@@ -19,13 +19,14 @@
 const {
   getClaudeTools,
   executeTool,
+  countKind,
   compactForModel,
   getToolLabel,
 } = require('./agentTools')
 const { buildStep, isMutation } = require('./agentSteps')
 const { PLAN_TOOL, normalizePlan, unfinishedSteps } = require('./agentPlan')
 const { openConversation } = require('./ai')
-const { toolProblem, allowedTools } = require('./agentPermissions')
+const { toolProblem, allowedTools, planRoom } = require('./agentPermissions')
 
 // Small content tools mean more calls per build; a full template is ~10 calls
 // but they arrive in 2–3 model turns because they run in parallel.
@@ -97,6 +98,7 @@ async function runToolCalls(calls, { projectId, loadAccess, emit, ledger, isAbor
   })
   const results = new Array(calls.length)
   const access = work.length && loadAccess ? await loadAccess() : null
+  const takeRoom = access && access.project ? planRoom(access.project, (kind) => countKind(kind, projectId)) : null
   await Promise.all([...groups.values()].map(async (indexes) => {
     for (const i of indexes) {
       const call = calls[i]
@@ -116,7 +118,7 @@ async function runToolCalls(calls, { projectId, loadAccess, emit, ledger, isAbor
           // eslint-disable-next-line no-await-in-loop
           const problem = await toolProblem(access, call.name, call.input || {})
           // eslint-disable-next-line no-await-in-loop
-          result = problem ? { success: false, error: problem } : await executeTool(call.name, call.input || {}, { projectId, access })
+          result = problem ? { success: false, error: problem } : await executeTool(call.name, call.input || {}, { projectId, access, takeRoom })
         }
       } catch (e) {
         result = { success: false, error: (e && e.message) || 'Tool failed' }

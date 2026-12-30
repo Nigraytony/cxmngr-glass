@@ -356,7 +356,7 @@
           <div class="grid items-center gap-10 md:grid-cols-2 md:gap-16">
             <div class="space-y-5">
               <p class="text-sm font-semibold uppercase tracking-widest text-violet-300">
-                AI Agent · Premium
+                AI Agent · Every plan
               </p>
               <h2 class="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
                 Describe it.
@@ -379,7 +379,7 @@
                 </li>
               </ul>
               <p class="text-sm text-slate-400">
-                Included with Premium. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use.
+                Included with every plan, for the features your plan has; templates and tasks need Premium. You connect your own key from Claude, OpenAI or Gemini, and that provider bills you for what you use.
               </p>
             </div>
 
@@ -542,7 +542,7 @@
                 $69<span class="text-sm font-medium text-slate-400">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-300">
-                Issues and Equipment for sole practitioners and the smallest teams.
+                Issues and Equipment for sole practitioners and the smallest teams, plus the AI Agent with your own AI key.
               </p>
             </div>
             <!-- Standard (featured) -->
@@ -555,7 +555,7 @@
                 $99<span class="text-sm font-medium text-slate-300">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-200">
-                Full platform — Spaces, Activities, Final Report. The typical sweet spot.
+                Adds Spaces and Activities, with higher limits. The typical sweet spot.
               </p>
             </div>
             <!-- Premium -->
@@ -565,7 +565,7 @@
                 $149<span class="text-sm font-medium text-slate-400">/project · mo</span>
               </p>
               <p class="mt-2 text-sm text-slate-300">
-                Everything, plus Tasks, Templates and the AI Agent, with your own AI key. New features first.
+                Everything, plus Tasks, Templates, Systems and Documents. New features first.
               </p>
             </div>
           </div>

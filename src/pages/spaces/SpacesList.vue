@@ -1244,10 +1244,7 @@ const canAutoTagSpacesPage = computed(() => {
   const pid = resolvedProjectId.value
   if (!pid) return false
   const p: any = projectStore.currentProject || {}
-  if (p.ai && p.ai.enabled === false) return false
-  const tier = String(p.subscriptionTier || '').toLowerCase()
-  const hasFeature = p.subscriptionFeatures && (p.subscriptionFeatures.ai === true || p.subscriptionFeatures.AI === true)
-  return tier === 'premium' || hasFeature
+  return Boolean(p.ai && p.ai.enabled)
 })
 
 const spaces = computed<Space[]>(() => spacesStore.items)

@@ -1,5 +1,6 @@
 // Central plan definitions for feature gating and UI.
 // priceId values can be wired to Stripe price IDs via env vars.
+// `ai` is on every plan: each project brings its own AI key.
 const priceBasic = process.env.STRIPE_PRICE_BASIC || 'price_basic'
 const priceStandard = process.env.STRIPE_PRICE_STANDARD || 'price_standard'
 const pricePremium = process.env.STRIPE_PRICE_PREMIUM || 'price_premium'
@@ -19,7 +20,7 @@ module.exports = [
       documents: false,
       activities: false,
       tasks: false,
-      ai: false,
+      ai: true,
     },
     limits: {
       team: 10,
@@ -47,7 +48,7 @@ module.exports = [
       documents: false,
       activities: true,
       tasks: false,
-      ai: false,
+      ai: true,
     },
     limits: {
       team: 25,
@@ -59,7 +60,7 @@ module.exports = [
       activities: 500,
       tasks: 0,
     },
-    summary: 'Full platform access (except Tasks) with higher limits.',
+    summary: 'Adds Spaces and Activities, with higher limits.',
   },
   {
     key: 'premium',
@@ -87,6 +88,6 @@ module.exports = [
       activities: 100000,
       tasks: 100000,
     },
-    summary: 'Unlimited projects with the most generous limits.',
+    summary: 'Every feature, with the most generous limits.',
   },
 ]

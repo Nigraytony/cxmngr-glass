@@ -81,7 +81,7 @@
             <span class="i">🏠</span>
             <span v-if="open">Dashboard</span>
           </RouterLink>
-          <!-- Agent (premium-only) -->
+          <!-- Agent (every plan; each project adds its own AI key) -->
           <RouterLink
             v-if="featureEnabled('ai')"
             to="/app/agent"
@@ -545,7 +545,7 @@ function normalizeTierKey(raw) {
 }
 
 // Conservative defaults when plan data isn't available yet.
-// (Prevents showing premium-only links like Templates/Tasks/AI by accident.)
+// (Prevents showing premium-only links like Templates/Tasks by accident.)
 const DEFAULT_FEATURES = {
   issues: true,
   equipment: true,
@@ -555,12 +555,12 @@ const DEFAULT_FEATURES = {
   templates: false,
   documents: false,
   tasks: false,
-  ai: false,
+  ai: true,
 }
 // Plan feature map aligned with backend plans.js
 const PLAN_FEATURES = {
-  basic:    { issues: true, equipment: true, systems: false, spaces: false, templates: false, documents: false, activities: false, tasks: false, ai: false },
-  standard: { issues: true, equipment: true, systems: false, spaces: true, templates: false, documents: false, activities: true, tasks: false, ai: false },
+  basic:    { issues: true, equipment: true, systems: false, spaces: false, templates: false, documents: false, activities: false, tasks: false, ai: true },
+  standard: { issues: true, equipment: true, systems: false, spaces: true, templates: false, documents: false, activities: true, tasks: false, ai: true },
   premium:  { issues: true, equipment: true, systems: true, spaces: true, templates: true, documents: true, activities: true, tasks: true, ai: true },
 }
 
@@ -574,15 +574,16 @@ const activeFeatures = computed(() => {
   // Note: Templates is premium-only; if `subscriptionFeatures.templates` is incorrectly true on Standard,
   // do not show the Templates link unless the project is clearly premium (tier is premium or premium-only flags enabled).
   const merged = { ...base, ...tierFlags, ...projectFlags }
-  const inferredPremium = tierKey === 'premium' || projectFlags.tasks === true || projectFlags.ai === true
+  const inferredPremium = tierKey === 'premium' || projectFlags.tasks === true || projectFlags.documents === true
   if (!inferredPremium) merged.templates = false
   if (!inferredPremium) merged.documents = false
   else merged.documents = true
 
   // Legacy projects: subscriptionTier may be stale (e.g. still "basic") while
-  // premium-only feature flags are enabled. In that case, enable Systems and AI too.
+  // premium-only feature flags are enabled. In that case, enable Systems too.
   if (inferredPremium) merged.systems = true
-  if (inferredPremium) merged.ai = true
+  // Every plan has AI, also projects whose saved flags are from before that.
+  merged.ai = true
   return merged
 })
 

@@ -9,7 +9,7 @@ const DocFile = require('../models/docFile')
 const { auth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/rbac');
 const { requireActiveProject } = require('../middleware/subscription');
-const { requireFeature } = require('../middleware/planGuard');
+const { requireFeature, enforceLimit } = require('../middleware/planGuard');
 const { requireNotDisabled } = require('../middleware/killSwitch');
 const { isObjectId, requireBodyField, requireObjectIdBody, requireObjectIdParam, requireIntParam } = require('../middleware/validate');
 const { cascadeSpace } = require('../utils/cascadeDelete');
@@ -158,6 +158,7 @@ router.post(
   requirePermission('spaces.create', { projectParam: 'project' }),
   requireActiveProject,
   requireFeature('spaces'),
+  enforceLimit('spaces', (project) => Space.countDocuments({ project })),
   async (req, res) => {
   // console.log(req.body);
   try {
