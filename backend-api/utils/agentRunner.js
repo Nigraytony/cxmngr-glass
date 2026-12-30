@@ -196,7 +196,7 @@ function newUsage() {
  * job; `ledger` and `usage` are updated in place.
  * Never throws for provider trouble: `stopped` is 'error' and the reply says why.
  */
-async function runAgent(provider, { apiKey, model, system, messages, projectId, loadAccess, emit, isAborted, signal, ledger = [], plan = [], usage = newUsage() }) {
+async function runAgent(provider, { apiKey, meter, model, system, messages, projectId, loadAccess, emit, isAborted, signal, ledger = [], plan = [], usage = newUsage() }) {
   let currentPlan = plan
   const send = (ev) => {
     if (ev.type === 'plan') currentPlan = ev.plan
@@ -205,6 +205,7 @@ async function runAgent(provider, { apiKey, model, system, messages, projectId, 
   const tools = await allowedTools(loadAccess ? await loadAccess() : null, getClaudeTools())
   const chat = openConversation(provider, {
     apiKey,
+    meter,
     model,
     system,
     messages,

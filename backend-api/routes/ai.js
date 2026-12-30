@@ -4,7 +4,8 @@ const { auth } = require('../middleware/auth')
 const { requireFeature, getPlan } = require('../middleware/planGuard')
 const { requireActiveProject } = require('../middleware/subscription')
 const Project = require('../models/project')
-const { PROVIDERS, ProviderError, normalizeProvider, resolveModel, hasUsableKey, projectConnection, completeText } = require('../utils/ai')
+const { PROVIDERS, ProviderError, normalizeProvider, resolveModel, hasUsableKey, completeText } = require('../utils/ai')
+const { PROJECT_AI_FIELDS, blocked, config: includedConfig, connectionFor, includedAiForClient } = require('../utils/aiAllowance')
 const { rateLimit } = require('../middleware/rateLimit')
 const { requireNotDisabled } = require('../middleware/killSwitch')
 const { isObjectId, requireBodyField, requireObjectIdBody } = require('../middleware/validate')
@@ -331,7 +332,7 @@ router.get(
       if (!isObjectId(projectId)) return res.status(400).json({ error: 'Invalid projectId' })
 
       const project = await Project.findById(projectId)
-        .select('team users subscriptionTier stripePriceId priceId subscriptionFeatures ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider')
+        .select('team users subscriptionTier stripePriceId priceId subscriptionFeatures stripeSubscriptionStatus ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider ai.useIncluded')
         .lean()
       if (!project) return res.status(404).json({ error: 'Project not found' })
       if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
@@ -340,15 +341,18 @@ router.get(
       const planAllowsAi = Boolean(plan && plan.features && plan.features.ai === true)
 
       const ai = project.ai || {}
-      const provider = normalizeProvider(ai.provider)
-      const model = resolveModel(provider, ai.model)
+      const included = await includedAiForClient(project)
+      const provider = included.on ? 'claude' : normalizeProvider(ai.provider)
+      const model = included.on ? includedConfig().model : resolveModel(provider, ai.model)
       const enabled = ai.enabled === true
       const hasProjectKey = hasUsableKey(ai)
 
+      const problem = included.on ? await blocked(projectId) : null
       const reason =
         !planAllowsAi ? 'FEATURE_NOT_IN_PLAN' :
         !enabled ? 'AI_DISABLED' :
-        !hasProjectKey ? 'AI_NOT_CONFIGURED' :
+        problem ? problem.code :
+        !included.on && !hasProjectKey ? 'AI_NOT_CONFIGURED' :
         !model ? 'AI_NO_MODEL' :
         null
       const canChat = !reason
@@ -362,8 +366,10 @@ router.get(
           providerLabel: PROVIDERS[provider].label,
           model,
           hasProjectKey,
+          included,
           canChat,
           ...(reason ? { reason } : {}),
+          ...(problem ? { message: problem.message } : {}),
         },
       })
     } catch (err) {
@@ -383,7 +389,7 @@ router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId
 
     const project = await Project.findById(projectId)
       // Avoid projection path collisions by selecting specific ai fields instead of `ai` plus nested encrypted fields.
-      .select('team users ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+      .select(`team users ${PROJECT_AI_FIELDS}`)
       .lean()
     if (!project) return res.status(404).json({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
@@ -398,7 +404,7 @@ router.post('/chat', auth, requireNotDisabled('ai'), requireBodyField('projectId
       return res.status(200).json({ message: disallowed.message, mood: 'neutral' })
     }
 
-    const connection = projectConnection(ai)
+    const connection = await connectionFor(project)
     const context = (req.body && typeof req.body.context === 'object' && req.body.context) ? req.body.context : null
 
     const onboarding = !!(context && context.onboarding === true && context.setupStatus)
@@ -459,14 +465,14 @@ router.post('/suggest-tags', auth, requireNotDisabled('ai'), requireBodyField('p
 
     const project = await Project.findById(projectId)
       // Avoid projection path collisions by selecting specific ai fields instead of `ai` plus nested encrypted fields.
-      .select('team users tags ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag')
+      .select(`team users tags ${PROJECT_AI_FIELDS}`)
       .lean()
     if (!project) return res.status(404).json({ error: 'Project not found' })
     if (!isProjectMember(project, req.user)) return res.status(403).json({ error: 'Forbidden' })
     const ai = project.ai || {}
     if (!ai.enabled) return res.status(403).json({ error: 'AI is disabled for this project' })
 
-    const connection = projectConnection(ai)
+    const connection = await connectionFor(project)
     const rawEntity = (req.body && typeof req.body.entity === 'object' && req.body.entity) ? req.body.entity : {}
     const existingTags = normalizeTags(req.body && req.body.existingTags)
     // Strictly enforce the project's tag library; request may optionally narrow it but cannot expand it.

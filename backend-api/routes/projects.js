@@ -22,6 +22,7 @@ if (process.env.STRIPE_SECRET_KEY) {
 const { getPlan, requireFeature } = require('../middleware/planGuard');
 const { encryptString } = require('../utils/encryption');
 const { PROVIDERS, ProviderError, parseProvider, normalizeProvider, resolveModel, hasUsableKey, projectConnection, completeText } = require('../utils/ai');
+const { includedAi, includedAiForClient } = require('../utils/aiAllowance')
 const { cascadeProject } = require('../utils/cascadeDelete');
 const { isObjectId, requireObjectIdParam } = require('../middleware/validate')
 const sanitizeHtml = require('sanitize-html')
@@ -656,13 +657,15 @@ router.put('/:id', auth, requireObjectIdParam('id'), requirePermission('projects
 // Project AI configuration (every plan)
 const AI_SECRET_FIELDS = '+ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag'
 
-function aiSettingsForClient(ai) {
+async function aiSettingsForClient(project) {
+  const { ai } = project
   const provider = normalizeProvider(ai && ai.provider)
   return {
     enabled: !!(ai && ai.enabled),
     provider,
     model: resolveModel(provider, ai && ai.model),
     hasKey: hasUsableKey(ai),
+    included: await includedAiForClient(project),
     lastVerifiedAt: (ai && ai.lastVerifiedAt) || null,
     updatedAt: (ai && ai.updatedAt) || null,
     providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, defaultModel: p.defaultModel })),
@@ -677,9 +680,9 @@ function sendAiError(res, e, fallback) {
 
 router.get('/:id/ai', auth, requireObjectIdParam('id'), requirePermission('projects.update', { projectParam: 'id' }), requireFeature('ai'), async (req, res) => {
   try {
-    const project = await Project.findById(req.params.id).select('ai').lean()
+    const project = await Project.findById(req.params.id).select('ai subscriptionTier subscriptionFeatures stripePriceId stripeSubscriptionStatus').lean()
     if (!project) return res.status(404).send({ error: 'Project not found' })
-    return res.status(200).send(aiSettingsForClient(project.ai))
+    return res.status(200).send(await aiSettingsForClient(project))
   } catch (e) {
     return res.status(500).send({ error: 'Failed to load AI settings' })
   }
@@ -704,6 +707,8 @@ router.put('/:id/ai', auth, requireObjectIdParam('id'), requirePermission('proje
     // Keys saved before keyProvider existed belong to the provider in use then.
     if (ai.hasKey && !ai.keyProvider) ai.keyProvider = oldProvider
     if (provider !== oldProvider || model !== ai.model) ai.lastVerifiedAt = null
+    if (body.useIncluded === true && !ai.useIncluded && includedAi(project) !== 'yes') return res.status(400).send({ error: 'Included AI isn\'t available for this project.' })
+    if (typeof body.useIncluded === 'boolean') ai.useIncluded = body.useIncluded
     if (typeof body.enabled === 'boolean') ai.enabled = body.enabled
     ai.provider = provider
     ai.model = model
@@ -727,7 +732,7 @@ router.put('/:id/ai', auth, requireObjectIdParam('id'), requirePermission('proje
 
     ai.updatedAt = new Date()
     await project.save()
-    return res.status(200).send(aiSettingsForClient(ai))
+    return res.status(200).send(await aiSettingsForClient(project))
   } catch (e) {
     return res.status(400).send({ error: (e && e.message) || 'Failed to save AI settings' })
   }

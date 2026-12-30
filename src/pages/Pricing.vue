@@ -391,7 +391,7 @@
         monthly: monthlyText(baseMonthly.premium),
         annually: annualText(baseMonthly.premium),
       },
-      highlights: ['200 Users', 'Unlimited Issues', 'Unlimited Equipment', 'Unlimited Spaces', 'Unlimited Activities', 'Templates and Documents', 'Tasks and Systems', 'AI Agent (with your own key)', 'New Features First'],
+      highlights: ['200 Users', 'Unlimited Issues', 'Unlimited Equipment', 'Unlimited Spaces', 'Unlimited Activities', 'Templates and Documents', 'Tasks and Systems', 'AI Agent, with monthly AI included', 'New Features First'],
     },
   ])
 
@@ -408,6 +408,7 @@
         { name: 'Systems', tiers: { Basic: '—', Standard: 'Included', Premium: 'Included' } },
         { name: 'Documents', tiers: { Basic: 'Included', Standard: 'Included', Premium: 'Included' } },
         { name: 'AI Agent (with your own key)', tiers: { Basic: 'Included', Standard: 'Included', Premium: 'Included' } },
+        { name: 'Monthly AI included, no key needed', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
       ],
     },
     {

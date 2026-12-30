@@ -1,11 +1,12 @@
 /**
- * The AI providers a project can use. Every project brings its own key; there
- * is no company key to fall back to.
+ * The AI providers a project can use, with its own key. Paid Premium projects
+ * can use Cxma's instead: utils/aiAllowance.js, which also picks between them.
  *
  * An adapter's open() returns a conversation:
  *   next()            → { text, calls: [{ id, name, input, invalid? }], stop, usage }
  *                       stop: 'done' | 'tools' | 'length' | 'refusal'
- *                       usage: { input, cached, output } tokens; input includes cached
+ *                       usage: { input, cached, output } tokens; input includes cached.
+ *                       Claude adds attempts: one entry per billed model, for its cost.
  *   addResults([{ call, json, ok }])  answer every call of the last turn
  *   askAgain(text)                    after stop 'length' or 'done'
  */
@@ -49,7 +50,7 @@ function hasUsableKey(ai) {
   return !ai.keyProvider || ai.keyProvider === normalizeProvider(ai.provider)
 }
 
-/** Decrypted key + provider + model for a project; throws ProviderError with a code. */
+/** The project's own key, decrypted, with its provider and model; throws ProviderError with a code. */
 function projectConnection(ai) {
   const provider = normalizeProvider(ai && ai.provider)
   if (!hasUsableKey(ai)) {
@@ -66,8 +67,10 @@ function projectConnection(ai) {
   return { provider, model, apiKey }
 }
 
-function openConversation(provider, opts) {
-  return PROVIDERS[provider].open(opts)
+/** `meter` comes with a connection that is paid for by Cxma. */
+function openConversation(provider, { meter, ...opts }) {
+  const { open } = PROVIDERS[provider]
+  return meter ? meter(open, opts) : open(opts)
 }
 
 /** One plain question and answer, no tools. */

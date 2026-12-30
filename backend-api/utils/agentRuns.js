@@ -26,7 +26,7 @@ const { loadAccess } = require('./agentPermissions')
 const { STATIC_PROMPT, buildProjectSnapshot } = require('./agentPrompt')
 const { stepsForStorage, stepsFromStorage } = require('./agentSteps')
 const { getToolLabel } = require('./agentTools')
-const { projectConnection } = require('./ai')
+const { PROJECT_AI_FIELDS, connectionFor } = require('./aiAllowance')
 
 const LEASE_MS = 60_000
 const HEARTBEAT_MS = 5_000
@@ -35,7 +35,6 @@ const SHUTDOWN_WAIT_MS = 20_000
 const MAX_ATTEMPTS = 5
 const MAX_HISTORY_MESSAGES = 30 // prior messages replayed as context
 const FILE_MESSAGES = 10 // attached files stay in the context for this many messages
-const AI_FIELDS = 'ai.enabled ai.provider ai.model ai.hasKey ai.keyProvider +ai.apiKey.enc +ai.apiKey.iv +ai.apiKey.tag'
 
 const WORKER = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`
 
@@ -171,17 +170,18 @@ async function work(run, uploaded, halted, signal, state, save) {
   if (problem) return { status: 'failed', message: problem }
   if (isTruthy(process.env.DISABLE_AI)) return { status: 'failed', message: 'The Agent is temporarily turned off. Try again later.' }
 
-  const project = await Project.findById(run.projectId).select(`name ${AI_FIELDS}`).lean()
+  const project = await Project.findById(run.projectId).select(`name ${PROJECT_AI_FIELDS}`).lean()
   if (!project || !project.ai || !project.ai.enabled) return { status: 'failed', message: 'AI is disabled for this project.' }
   // The job runs with the rights of the person who asked for it.
   const readAccess = () => loadAccess(run.userId, run.projectId)
   const access = await readAccess()
   if (!access.isMember) return { status: 'failed', message: 'You no longer have access to this project.' }
-  const { provider, model, apiKey } = projectConnection(project.ai)
+  const { provider, model, apiKey, meter } = await connectionFor(project)
   const [snapshot, messages] = await Promise.all([buildProjectSnapshot(project, access), buildMessages(run, fileBlocks)])
 
   const result = await runAgent(provider, {
     apiKey,
+    meter,
     model,
     system: [STATIC_PROMPT, snapshot],
     messages,

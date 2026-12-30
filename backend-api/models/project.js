@@ -202,6 +202,8 @@ const projectSchema = new mongoose.Schema({
     // Empty means the provider's default (utils/ai).
     model: { type: String, default: '' },
     hasKey: { type: Boolean, default: false },
+    // Use the AI included in the plan instead of the project's own key.
+    useIncluded: { type: Boolean, default: false },
     // Provider the saved key is for, so it is never sent to another vendor.
     keyProvider: { type: String, default: '' },
     apiKey: {

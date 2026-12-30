@@ -17,7 +17,7 @@
       >
       <div>
         <h1 class="text-white font-semibold text-lg leading-tight">Agent</h1>
-        <p v-if="currentProjectName" class="text-white/50 text-xs truncate">{{ currentProjectName }}<template v-if="modelName"> · {{ modelName }}</template></p>
+        <p v-if="currentProjectName" class="text-white/50 text-xs truncate">{{ currentProjectName }}<template v-if="modelName"> · {{ modelName }}</template><template v-if="includedAi"> · {{ includedAi.usedPercent }}% of this month's included AI used</template></p>
       </div>
       <div class="ml-auto flex items-center gap-2">
         <span
@@ -334,6 +334,7 @@ const attachError = ref('')
 const draggingFiles = ref(false)
 const aiStatus = ref('loading') // 'loading' | 'ready' | 'unavailable'
 const unavailableReason = ref('')
+const includedAi = ref(null)
 const modelName = ref('')
 
 const MAX_FILES = 3
@@ -364,21 +365,35 @@ const examplePrompts = [
 // AI status check
 // ---------------------------------------------------------------------------
 
+// A finished request has used some of the included AI.
+watch(() => agent.sending, async (sending) => {
+  const pid = currentProjectId.value
+  if (sending || !includedAi.value || !pid) return
+  try {
+    const { data } = await http.get('/api/ai/status', { params: { projectId: pid } })
+    if (pid === currentProjectId.value && data?.ai?.included?.on) includedAi.value = data.ai.included
+  } catch (e) { /* the last known amount stays */ }
+})
+
 async function checkAiStatus() {
   const pid = currentProjectId.value
   if (!pid) { aiStatus.value = 'unavailable'; unavailableReason.value = 'No project selected.'; return }
   aiStatus.value = 'loading'
   modelName.value = ''
+  includedAi.value = null
   try {
     const { data } = await http.get('/api/ai/status', { params: { projectId: pid } })
     if (data && data.ai && data.ai.canChat) {
       aiStatus.value = 'ready'
       modelName.value = data.ai.model || ''
+      if (data.ai.included?.on) includedAi.value = data.ai.included
       unavailableReason.value = ''
     } else {
       aiStatus.value = 'unavailable'
       const reason = data && data.ai && data.ai.reason
-      if (reason === 'AI_DISABLED') unavailableReason.value = 'AI is disabled for this project. Enable it in Project Settings → AI.'
+      if (data?.ai?.message) unavailableReason.value = data.ai.message
+      else if (reason === 'AI_DISABLED') unavailableReason.value = 'AI is disabled for this project. Enable it in Project Settings → AI.'
+      else if (reason === 'AI_NOT_CONFIGURED' && data.ai.included?.available === 'yes') unavailableReason.value = 'Your plan includes AI. A project admin can turn it on in Project Settings → AI, or add your own key there.'
       else if (reason === 'AI_NOT_CONFIGURED') unavailableReason.value = `This project needs its own ${data.ai.providerLabel} API key. A project admin can add one in Project Settings → AI.`
       else if (reason === 'AI_NO_MODEL') unavailableReason.value = 'No AI model is selected. Choose one in Project Settings → AI.'
       else unavailableReason.value = 'AI is not available for this project.'

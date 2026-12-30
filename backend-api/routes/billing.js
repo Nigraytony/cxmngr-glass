@@ -849,8 +849,10 @@ router.post('/create-checkout-session', auth, requireBodyField('projectId'), req
     }
 
     // Persist intended price + plan defaults on project so UI gating is consistent
-    // even before Stripe has linked a subscription (webhook/reconcile).
-    try {
+    // even before Stripe has linked a subscription (webhook/reconcile). A project
+    // that already has one keeps its plan until the new one is paid for.
+    const subscribed = ['active', 'trialing', 'past_due'].includes(String(project.stripeSubscriptionStatus || '').toLowerCase());
+    if (!subscribed) try {
       const planByPriceId = {};
       if (Array.isArray(plans)) {
         for (const p of plans) {
