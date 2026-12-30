@@ -260,7 +260,7 @@ router.beforeEach(async (to, from) => {
     const tier = (projectStore.currentProject?.subscriptionTier || projectStore.currentProject?.subscription || '').toLowerCase()
     const tierFlags = (tier && PLAN_FEATURES && PLAN_FEATURES[tier]) ? PLAN_FEATURES[tier] : {}
     // Merge: tier defaults first, then project-specific overrides
-    const inferredPremium = tier === 'premium' || userFlags.tasks === true || userFlags.ai === true || userFlags.documents === true || userFlags.templates === true
+    const inferredPremium = tier === 'premium' || userFlags.tasks === true || userFlags.documents === true || userFlags.templates === true
     const flags = { ...tierFlags, ...userFlags }
 
     // Legacy projects can have a stale subscriptionTier (e.g. "basic") while premium-only

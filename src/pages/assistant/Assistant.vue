@@ -732,9 +732,8 @@
                 AI is not ready for this project
               </div>
               <div class="mt-1 text-sm text-amber-100/90">
-                <span v-if="aiStatus.ai.reason === 'FEATURE_NOT_IN_PLAN'">Upgrade to the Premium plan to enable AI.</span>
-                <span v-else-if="aiStatus.ai.reason === 'AI_DISABLED'">AI is disabled for this project.</span>
-                <span v-else>AI needs an API key (project key or server key fallback) to operate.</span>
+                <span v-if="aiStatus.ai.reason === 'AI_DISABLED'">AI is disabled for this project.</span>
+                <span v-else>This project needs its own AI key. A project admin can add one in Project Settings → AI.</span>
               </div>
             </div>
             <div

@@ -364,34 +364,34 @@
       name: 'Basic',
       id: 'tier-basic',
       featured: false,
-      description: 'Core access for small teams/projects.',
+      description: 'Issues and Equipment for small teams.',
       price: {
         monthly: monthlyText(baseMonthly.basic),
         annually: annualText(baseMonthly.basic),
       },
-      highlights: ['10 Users', '250 Issues', '100 Equipment'],
+      highlights: ['10 Users', '250 Issues', '100 Equipment', 'AI Agent (with your own key)'],
     },
     {
       name: 'Standard',
       id: 'tier-standard',
       featured: true,
-      description: 'Full platform access (except Tasks) with higher limits.',
+      description: 'Adds Spaces and Activities, with higher limits.',
       price: {
         monthly: monthlyText(baseMonthly.standard),
         annually: annualText(baseMonthly.standard),
       },
-      highlights: ['25 Users', '1000 Issues', '500 Equipment', '100 Spaces', '500 Activities'],
+      highlights: ['25 Users', '1000 Issues', '500 Equipment', '100 Spaces', '500 Activities', 'AI Agent (with your own key)'],
     },
     {
       name: 'Premium',
       id: 'tier-premium',
       featured: false,
-      description: 'Highest tier with Tasks and unlimited limits.',
+      description: 'Every feature, with unlimited records.',
       price: {
         monthly: monthlyText(baseMonthly.premium),
         annually: annualText(baseMonthly.premium),
       },
-      highlights: ['200 Users', 'Unlimited Issues', 'Unlimited Equipment', 'Unlimited Spaces', 'Unlimited Templates', 'Unlimited Activities', 'Tasks Included', 'AI Agent (with your own key)', 'New Features First'],
+      highlights: ['200 Users', 'Unlimited Issues', 'Unlimited Equipment', 'Unlimited Spaces', 'Unlimited Templates', 'Unlimited Activities', 'Systems and Documents', 'Tasks Included', 'AI Agent (with your own key)', 'New Features First'],
     },
   ])
 
@@ -404,8 +404,10 @@
         { name: 'Spaces', tiers: { Basic: '—', Standard: '100', Premium: 'Unlimited' } },
         { name: 'Templates', tiers: { Basic: '—', Standard: '—', Premium: 'Unlimited' } },
         { name: 'Activities', tiers: { Basic: '—', Standard: '500', Premium: 'Unlimited' } },
-        { name: 'Tasks', tiers: { Basic: '—', Standard: 'Not included', Premium: 'Included' } },
-        { name: 'AI Agent (with your own key)', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
+        { name: 'Tasks', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
+        { name: 'Systems', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
+        { name: 'Documents', tiers: { Basic: '—', Standard: '—', Premium: 'Included' } },
+        { name: 'AI Agent (with your own key)', tiers: { Basic: 'Included', Standard: 'Included', Premium: 'Included' } },
       ],
     },
     {

@@ -91,7 +91,7 @@ export const useTemplatesStore = defineStore('templates', () => {
 
       const flags = normalizeFeatureFlags(proj.subscriptionFeatures)
       const tier = normalizeTierKey(proj.subscriptionTier || proj.subscription || '')
-      const inferredPremium = tier === 'premium' || flags.tasks === true || flags.ai === true
+      const inferredPremium = tier === 'premium' || flags.tasks === true || flags.documents === true
       // Templates is premium-only in the current product; treat any non-premium as disabled.
       if (!inferredPremium) return true
       if (Object.prototype.hasOwnProperty.call(flags, 'templates')) return flags.templates === false

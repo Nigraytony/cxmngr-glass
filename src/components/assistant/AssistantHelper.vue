@@ -5,7 +5,7 @@
         Helper mode (no AI)
       </div>
       <div class="mt-1 text-sm text-white/70">
-        Your plan includes compliance checklists, trusted links to official documentation, and guided actions. Upgrade to Premium to unlock AI chat and automation suggestions.
+        Your plan includes compliance checklists, trusted links to official documentation, and guided actions. For AI chat, a project admin can add an AI key in Project Settings → AI.
       </div>
     </div>
 

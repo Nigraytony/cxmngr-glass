@@ -4,6 +4,7 @@ import router from './router'
 import App from './App.vue'
 import './assets/base.css'
 import { useAuthStore } from './stores/auth'
+import { useUiStore } from './stores/ui'
 import { useOfflineStore } from './stores/offline'
 import { isOfflineSessionActive } from './data/offlineGate'
 import { isOfflineEnabled } from './data/offlineFeature'
@@ -38,7 +39,11 @@ router.onError((error, to) => {
 	try {
 		if (!CHUNK_LOAD_ERROR.test(String((error && error.message) || error || ''))) return
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return
-		if (sessionStorage.getItem('vite:preloadReloaded') === '1') return
+		if (sessionStorage.getItem('vite:preloadReloaded') === '1') {
+			// Reloading didn't help. Say so instead of leaving a blank page.
+			useUiStore().showError('This page could not be loaded. Refresh the page, or clear the browser\'s saved files for this site.', { duration: 10 * 60_000 })
+			return
+		}
 		sessionStorage.setItem('vite:preloadReloaded', '1')
 		window.location.assign(to && to.fullPath ? to.fullPath : window.location.href)
 	} catch (e) { /* ignore */ }
@@ -251,6 +256,9 @@ try {
 }
 // Gantt plugin removed while the gantt view is disabled
 app.mount('#app')
-// App mounted successfully — reset the one-shot preload-error reload budget so a
-// future stale-chunk error gets a fresh recovery attempt.
-try { sessionStorage.removeItem('vite:preloadReloaded') } catch (e) { /* ignore */ }
+// The first page loaded — reset the one-shot reload budget so a future
+// stale-chunk error gets a fresh recovery attempt. Not at mount: the page's own
+// chunk can still fail after that, and the app would then reload forever.
+router.isReady().then(() => {
+	try { sessionStorage.removeItem('vite:preloadReloaded') } catch (e) { /* ignore */ }
+}).catch(() => { /* reported by router.onError */ })

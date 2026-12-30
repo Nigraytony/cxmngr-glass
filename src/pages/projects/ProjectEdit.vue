@@ -751,7 +751,7 @@
                 Upgrade required
               </div>
               <div class="text-sm mt-1">
-                {{ canManageBilling ? `To use ${upgradeFeature === 'ai' ? 'AI' : upgradeFeature}, please upgrade your plan below.` : `This project's plan doesn't include ${upgradeFeature === 'ai' ? 'AI' : upgradeFeature}. Ask a project admin to upgrade it.` }}
+                {{ canManageBilling ? `To use ${upgradeFeature}, please upgrade your plan below.` : `This project's plan doesn't include ${upgradeFeature}. Ask a project admin to upgrade it.` }}
               </div>
             </div>
 
@@ -1543,7 +1543,7 @@
                 </div>
               </div>
             </div>
-            <!-- AI configuration (Premium only) -->
+            <!-- AI configuration (every plan) -->
             <div class="mt-6 rounded p-3 bg-white/5 border border-white/10">
               <div class="flex items-start justify-between">
                 <div class="flex items-start gap-3">
@@ -1591,26 +1591,6 @@
                   class="text-sm text-white/70"
                 >
                   Only project admins can manage AI settings.
-                </div>
-
-                <div
-                  v-else-if="aiNotInPlan"
-                  class="p-3 rounded-lg bg-amber-500/10 border border-amber-500/40 text-amber-100"
-                >
-                  <div class="font-semibold">
-                    Upgrade required
-                  </div>
-                  <div class="text-sm mt-1">
-                    AI is available on the Premium plan.
-                  </div>
-                  <div class="mt-3">
-                    <button
-                      class="px-4 py-2 rounded bg-blue-600 text-white"
-                      @click="goToSubscriptionForUpgrade('ai')"
-                    >
-                      View plans
-                    </button>
-                  </div>
                 </div>
 
                 <div v-else>
@@ -2670,7 +2650,7 @@ const transactions = ref<any[]>([])
 // Feature upgrade prompt from router redirect
 const upgradeFeature = computed(() => {
   const q = String(route.query.upgrade || '').toLowerCase()
-  return q && ['spaces','equipment','systems','templates','activities','issues','tasks','ai'].includes(q) ? q : ''
+  return q && ['spaces','equipment','systems','templates','activities','issues','tasks'].includes(q) ? q : ''
 })
 
 function setActiveTabFromQuery() {
@@ -2687,7 +2667,6 @@ watch(() => route.query.tab, () => {
 // Recommend a plan for a given feature (simple mapping; adjust as needed)
 function recommendPlanForFeature(f: string) {
   const key = String(f || '').toLowerCase()
-  if (key === 'ai') return 'premium'
   // For heavier features like templates and activities, recommend standard; for all others, basic
   const recommendedTier = (key === 'templates' || key === 'activities') ? 'standard' : 'basic'
   // Try to resolve to a concrete price id from loaded prices
@@ -3810,7 +3789,7 @@ function persistIssuesPageSize() {
 }
 watch(issuesPageSizeStorageKey, () => loadIssuesPageSizeLocal(), { immediate: true })
 
-// AI settings (Premium only; each project brings its own key, stored encrypted server-side)
+// AI settings (every plan; each project brings its own key, stored encrypted server-side)
 const aiEnabled = ref(false)
 const aiProviders = ref<AiProvider[]>([])
 const aiProvider = ref('openai')
@@ -3820,7 +3799,6 @@ const aiHasKey = ref(false)
 const aiSavedProvider = ref('')
 const aiSavedModel = ref('')
 const aiLastVerifiedAt = ref<string | null>(null)
-const aiNotInPlan = ref(false)
 const aiError = ref('')
 const aiKeyDraft = ref('')
 const aiSaving = ref(false)
@@ -3837,11 +3815,6 @@ const aiKeySaved = computed(() => aiHasKey.value && aiProvider.value === aiSaved
 
 function aiProjectId() {
   return String(projectId || (project.value && ((project.value as any)._id || (project.value as any).id)) || '')
-}
-
-function goToSubscriptionForUpgrade(featureKey: string) {
-  activeTab.value = 'subscription'
-  router.replace({ query: { ...route.query, tab: 'subscription', upgrade: featureKey } })
 }
 
 function applyAiSettings(data: any) {
@@ -3888,18 +3861,11 @@ async function loadAiSettings() {
   if (!pid || !isProjectAdmin.value) return
   if (aiLoaded.value) return
   aiError.value = ''
-  aiNotInPlan.value = false
   try {
     const res = await http.get(`/api/projects/${pid}/ai`)
     applyAiSettings(res.data || {})
     loadAiModels()
   } catch (e: any) {
-    const code = e?.response?.data?.code
-    if (e?.response?.status === 403 && code === 'FEATURE_NOT_IN_PLAN') {
-      aiNotInPlan.value = true
-      aiLoaded.value = true
-      return
-    }
     aiError.value = e?.response?.data?.error || e?.message || 'Failed to load AI settings'
   }
 }
@@ -3978,7 +3944,6 @@ watch(activeTab, (v) => {
 // If the project changes (route switch), re-load AI settings for the new project.
 watch(project, () => {
   aiLoaded.value = false
-  aiNotInPlan.value = false
   aiError.value = ''
   aiKeyDraft.value = ''
   aiLastVerifiedAt.value = null

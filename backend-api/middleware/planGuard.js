@@ -12,8 +12,8 @@ function getPlansArray() {
 function inferTierFromFeatures(subscriptionFeatures) {
   const f = subscriptionFeatures && typeof subscriptionFeatures === 'object' ? subscriptionFeatures : null
   if (!f) return ''
-  // Premium-only indicators in this app.
-  if (f.ai === true || f.tasks === true || f.documents === true) return 'premium'
+  // Premium-only indicators in this app. Not `ai`: every plan has it.
+  if (f.tasks === true || f.documents === true) return 'premium'
   // Templates has historically been premium-only in UI; treat as premium.
   if (f.templates === true) return 'premium'
   // Standard indicators.
@@ -54,12 +54,29 @@ async function loadProject(projectId) {
   } catch (e) { return null }
 }
 
+// Tests don't set up subscriptions, so features aren't gated in test mode.
+function gatingOff() {
+  return String(process.env.NODE_ENV || '').toLowerCase() === 'test'
+}
+
+/** Whether the project's plan has this feature. */
+function planIncludes(project, featureKey) {
+  if (gatingOff()) return true
+  const plan = getPlan(project)
+  return Boolean(plan && plan.features && plan.features[featureKey] === true)
+}
+
+/** How many of a resource the project's plan allows; 0 when the plan doesn't have it. */
+function planLimit(project, resourceKey) {
+  const plan = getPlan(project)
+  const limit = (plan && plan.limits && plan.limits[resourceKey]) || 0
+  return limit <= 0 && gatingOff() ? Infinity : limit
+}
+
 // Ensure a feature is enabled for the project's plan.
 function requireFeature(featureKey) {
   return async function featureGuard(req, res, next) {
-    // Skip plan gating entirely in test mode — tests don't set up Stripe subscriptions
-    // and should not be blocked by plan tier checks.
-    if (String(process.env.NODE_ENV || '').toLowerCase() === 'test') return next();
+    if (gatingOff()) return next();
     let projectId
     try {
       projectId = requestProjectId(req) || req.params?.id || req.body?.id
@@ -74,9 +91,8 @@ function requireFeature(featureKey) {
     if (!project) {
       return res.status(404).json({ error: 'Project not found', code: 'PROJECT_NOT_FOUND', projectId })
     }
-    const plan = getPlan(project)
-    const enabled = plan && plan.features ? plan.features[featureKey] === true : false
-    if (!enabled) {
+    if (!planIncludes(project, featureKey)) {
+      const plan = getPlan(project)
       return res.status(403).json({
         error: `Feature not available on current plan: ${featureKey}`,
         code: 'FEATURE_NOT_IN_PLAN',
@@ -97,6 +113,7 @@ function enforceLimit(resourceKey, countFn) {
   return async function limitGuard(req, res, next) {
     const projectId =
       req.body?.projectId ||
+      req.body?.project ||
       req.query?.projectId ||
       req.params?.projectId ||
       req.params?.id ||
@@ -104,9 +121,8 @@ function enforceLimit(resourceKey, countFn) {
     if (!projectId) return res.status(400).json({ error: 'projectId is required', code: 'PROJECT_ID_REQUIRED' })
     if (!isObjectId(projectId)) return res.status(400).json({ error: 'Invalid projectId', code: 'PROJECT_ID_INVALID' })
     const project = await loadProject(projectId)
-    const plan = getPlan(project)
-    const limit = plan && plan.limits ? plan.limits[resourceKey] : 0
-    if (!limit || limit <= 0) {
+    const limit = planLimit(project, resourceKey)
+    if (limit <= 0) {
       return res.status(403).json({ error: `Feature not available on current plan: ${resourceKey}`, code: 'FEATURE_NOT_IN_PLAN', feature: resourceKey, tier: project?.subscriptionTier || 'basic' })
     }
     const current = await countFn(projectId)
@@ -117,4 +133,4 @@ function enforceLimit(resourceKey, countFn) {
   }
 }
 
-module.exports = { requireFeature, enforceLimit, getPlan }
+module.exports = { requireFeature, enforceLimit, getPlan, planIncludes, planLimit }

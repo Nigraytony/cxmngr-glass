@@ -11,7 +11,7 @@
  * for checklist / test / component / attribute edits on templates and equipment).
  *
  * Security:
- *  - auth + requireFeature('ai') + requireActiveProject (premium-only)
+ *  - auth + requireFeature('ai') + requireActiveProject
  *  - All DB operations in the executor are scoped to the authenticated projectId
  */
 

@@ -5,7 +5,7 @@ const Project = require('../models/project');
 const { auth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/rbac');
 const { requireActiveProject } = require('../middleware/subscription');
-const { requireFeature } = require('../middleware/planGuard');
+const { requireFeature, enforceLimit } = require('../middleware/planGuard');
 const runMiddleware = require('../middleware/runMiddleware');
 const multer = require('multer');
 const fs = require('fs');
@@ -213,6 +213,7 @@ router.post(
   requirePermission('activities.create', { projectParam: 'projectId' }),
   requireActiveProject,
   requireFeature('activities'),
+  enforceLimit('activities', (projectId) => Activity.countDocuments({ projectId })),
   async (req, res) => {
   try {
     const payload = pickActivityPayload(req.body)
