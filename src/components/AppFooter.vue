@@ -14,8 +14,15 @@
         <span class="text-white/20">•</span>
         <a
           class="hover:text-white/70"
-          href="mailto:support@cxma.app"
+          :href="`mailto:${SUPPORT_EMAIL}`"
         >Support</a>
+        <span class="text-white/20">•</span>
+        <router-link
+          class="hover:text-white/70"
+          :to="{ name: 'privacy' }"
+        >
+          Privacy
+        </router-link>
         <span class="text-white/20">•</span>
         <span class="text-white/40">All rights reserved.</span>
       </div>
@@ -24,6 +31,8 @@
 </template>
 
 <script setup>
+import { SUPPORT_EMAIL } from '../utils/contact'
+
 const year = new Date().getFullYear()
 </script>
 

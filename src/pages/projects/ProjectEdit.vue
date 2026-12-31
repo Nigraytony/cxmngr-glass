@@ -1678,6 +1678,13 @@
                     </p>
                     <p class="mt-3 text-xs text-amber-200/90">
                       Your team's requests, the project data they need and any attached files are sent to Anthropic through Cxma's account.
+                      <RouterLink
+                        :to="{ name: 'privacy', hash: '#ai' }"
+                        target="_blank"
+                        class="underline"
+                      >
+                        Privacy Policy
+                      </RouterLink>
                     </p>
                   </div>
 
