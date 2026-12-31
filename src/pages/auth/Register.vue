@@ -94,6 +94,17 @@
         <button class="w-full py-2 rounded-lg bg-white/30 hover:bg-white/40 text-white border border-white/40 font-medium">
           Create account
         </button>
+        <p class="text-white/80 text-xs">
+          Our
+          <RouterLink
+            class="underline"
+            :to="{ name: 'privacy' }"
+            target="_blank"
+          >
+            Privacy Policy
+          </RouterLink>
+          explains how we handle your information.
+        </p>
       </form>
 
       <p class="mt-4 text-white/80 text-sm">

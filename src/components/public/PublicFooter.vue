@@ -49,6 +49,12 @@
         >
           Desktop app (beta)
         </RouterLink>
+        <RouterLink
+          :to="{ name: 'privacy' }"
+          class="hover:text-slate-700 dark:hover:text-slate-200"
+        >
+          Privacy
+        </RouterLink>
       </div>
 
       <!-- Copyright -->

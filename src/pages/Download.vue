@@ -37,8 +37,8 @@
             If something goes wrong, tell us at
             <a
               class="font-medium underline"
-              href="mailto:support@cxma.app?subject=CxMA%20desktop%20beta"
-            >support@cxma.app</a>.
+              :href="`mailto:${SUPPORT_EMAIL}?subject=CxMA%20desktop%20beta`"
+            >{{ SUPPORT_EMAIL }}</a>.
           </li>
         </ul>
       </section>
@@ -128,6 +128,7 @@ import { RouterLink } from 'vue-router'
 import PublicFooter from '../components/public/PublicFooter.vue'
 import PublicHeader from '../components/public/PublicHeader.vue'
 import { useAuthStore } from '../stores/auth'
+import { SUPPORT_EMAIL } from '../utils/contact'
 import { DESKTOP_DOWNLOADS, DESKTOP_VERSION, detectSystem, type DesktopSystem } from '../utils/desktopRelease'
 
 const auth = useAuthStore()
