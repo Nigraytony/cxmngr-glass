@@ -1,6 +1,6 @@
 {
   "name": "vue-glass-dashboard-starter",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "CxMA — commissioning management (desktop app for offline field work)",
