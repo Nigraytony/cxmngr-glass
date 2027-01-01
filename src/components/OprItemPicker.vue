@@ -81,10 +81,10 @@
     </div>
 
     <div
-      v-if="oprAddonRequired"
+      v-if="oprUnavailable"
       class="text-xs text-white/60"
     >
-      OPR Workshop add-on is required to link OPR items.
+      OPR items can't be used until this project's subscription is active.
     </div>
 
     <template v-else-if="showSelected">
@@ -291,7 +291,7 @@ const categories = ref<OprCategory[]>([])
 const items = ref<OprItem[]>([])
 const selectedMeta = ref<Record<string, OprItem>>({})
 const loading = ref(false)
-const oprAddonRequired = ref(false)
+const oprUnavailable = ref(false)
 
 const pickerOpen = ref(false)
 const categoryId = ref('')
@@ -348,16 +348,15 @@ async function hydrate() {
 }
 
 async function hydrateWith(opts: { userInitiated: boolean }) {
-  oprAddonRequired.value = false
+  oprUnavailable.value = false
   loading.value = true
   try {
     await fetchCategories()
     await fetchItems(categoryId.value)
     await fetchSelectedMeta()
   } catch (e: any) {
-    const code = e?.response?.data?.code
-    if (code === 'OPR_ADDON_REQUIRED' || e?.response?.status === 402) {
-      oprAddonRequired.value = true
+    if (e?.response?.status === 402) {
+      oprUnavailable.value = true
       categories.value = []
       items.value = []
       selectedMeta.value = {}
@@ -402,7 +401,7 @@ watch(() => props.projectId, async () => {
   categories.value = []
   items.value = []
   selectedMeta.value = {}
-  oprAddonRequired.value = false
+  oprUnavailable.value = false
 
   // If the picker is open, refresh (user is actively interacting).
   if (pickerOpen.value) await hydrateWith({ userInitiated: true })

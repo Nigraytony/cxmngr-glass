@@ -135,7 +135,7 @@ curl -sS "$API_BASE/api/projects/$PROJECT_ID/docs/files/<fileId>/preview-url" \
 
 ## OPR Workshop add-on
 
-The OPR Workshop module is a **one-time paid add-on** (per project). It runs a structured session:
+The OPR Workshop module is a **one-time paid add-on** (per project). A project's own OPR items, and linking them across the app, need no add-on. It runs a structured session:
 
 `draft → open (answering) → closed (review) → voting → finalized`
 

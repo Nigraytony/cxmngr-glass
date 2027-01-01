@@ -158,6 +158,37 @@ describe('OPR item linking (issues + functional tests)', function () {
     assert.strictEqual(String(patchRes.body.functionalTests[0].oprItemIds[0]), oprItemId)
   })
 
+  it('keeps OPR items free and only the Workshop behind the add-on', async () => {
+    const Project = require('../models/project')
+    const { token, projectId } = await bootstrapProject({ email: 'opr-no-addon@example.com' })
+    await Project.findByIdAndUpdate(projectId, { $set: { isActive: true, 'addons.oprWorkshop.enabled': false } })
+    const base = `/api/projects/${projectId}/opr`
+    const get = (path) => request(app).get(base + path).set('Authorization', `Bearer ${token}`)
+    const send = (method, path, body) => withCsrf(request(app)[method](path)).set('Authorization', `Bearer ${token}`).send(body)
+
+    const cats = await get('/link/categories')
+    assert.strictEqual(cats.status, 200)
+    const categoryId = cats.body[0].id
+    assert.strictEqual((await send('post', `${base}/link/items`, { items: [{ categoryId, text: 'Quiet offices' }] })).status, 200)
+    const items = await get('/link/items')
+    assert.deepStrictEqual(items.body.map((i) => i.text), ['Quiet offices'])
+    const oprItemId = items.body[0].id
+    assert.strictEqual((await send('post', `${base}/link/items/upsert`, { items: [{ id: oprItemId, categoryId, text: 'Very quiet offices' }] })).status, 200)
+    assert.strictEqual((await get(`/link/coverage?ids=${oprItemId}`)).status, 200)
+    const issue = await send('post', '/api/issues', { projectId, title: 'Noise', description: 'd', oprItemIds: [oprItemId] })
+    assert.strictEqual(issue.status, 201)
+
+    for (const path of ['/workshop', '/workshop/attendees', '/categories', '/questions', '/active', '/items', '/results/all']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await get(path)
+      assert.deepStrictEqual([path, res.status, res.body.code], [path, 402, 'OPR_ADDON_REQUIRED'])
+    }
+    for (const [method, path] of [['post', '/workshop/start'], ['patch', '/workshop'], ['post', '/workshop/checkin'], ['post', '/questions'], ['post', '/items']]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.strictEqual((await send(method, base + path, {})).status, 402, path)
+    }
+  })
+
   it('rejects linking OPR items from another project', async () => {
     const a = await bootstrapProject({ email: 'opr-links-a@example.com' })
     const b = await bootstrapProject({ email: 'opr-links-b@example.com' })

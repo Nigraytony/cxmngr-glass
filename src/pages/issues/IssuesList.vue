@@ -430,7 +430,7 @@
                 v-model="hasOprFilter"
                 type="checkbox"
                 class="form-checkbox h-4 w-4 rounded bg-white/10 border-white/30 text-white/80 checked:bg-white/10 checked:border-white/30"
-                :disabled="oprAddonRequired || !preferredProjectId"
+                :disabled="oprUnavailable || !preferredProjectId"
               >
             </label>
           </div>
@@ -444,7 +444,7 @@
               <button
                 :aria-expanded="showOprMenu ? 'true' : 'false'"
                 class="px-3 py-1.5 rounded-lg bg-white/6 hover:bg-white/10 text-white text-sm border border-white/10 inline-flex items-center gap-2 w-full justify-between disabled:opacity-40 disabled:cursor-not-allowed"
-                :disabled="oprAddonRequired || !preferredProjectId"
+                :disabled="oprUnavailable || !preferredProjectId"
                 @click="toggleOprMenu"
               >
                 <span class="flex items-center gap-2 min-w-0">
@@ -1418,7 +1418,7 @@
                 v-model="hasOprFilter"
                 type="checkbox"
                 class="form-checkbox h-4 w-4 rounded bg-white/10 border-white/30 text-white/80 checked:bg-white/10 checked:border-white/30"
-                :disabled="oprAddonRequired || !preferredProjectId"
+                :disabled="oprUnavailable || !preferredProjectId"
               >
             </label>
           </div>
@@ -1445,7 +1445,7 @@
               <button
                 :aria-expanded="showOprMenu ? 'true' : 'false'"
                 class="px-3 py-2 rounded-lg bg-white/6 hover:bg-white/10 text-white text-sm border border-white/10 inline-flex items-center gap-2 w-full justify-between disabled:opacity-40 disabled:cursor-not-allowed"
-                :disabled="oprAddonRequired || !preferredProjectId"
+                :disabled="oprUnavailable || !preferredProjectId"
                 @click="toggleOprMenu"
               >
                 <span class="flex items-center gap-2 min-w-0">
@@ -2481,7 +2481,7 @@ function clearAllFilters() {
 type OprItemMeta = { id: string; categoryId: string | null; text: string; score: number; rank: number; status: 'active' | 'archived' }
 type OprCategoryMeta = { id: string; name: string; sortOrder?: number }
 
-const oprAddonRequired = ref(false)
+const oprUnavailable = ref(false)
 const oprMetaLoading = ref(false)
 const oprItemMetaById = ref<Record<string, OprItemMeta>>({})
 const oprCategories = ref<OprCategoryMeta[]>([])
@@ -2512,7 +2512,7 @@ function findOprItemById(id: string) {
 }
 
 const oprFilterLabel = computed(() => {
-  if (oprAddonRequired.value) return 'OPR add-on required'
+  if (oprUnavailable.value) return 'OPR not available'
   if (!preferredProjectId.value) return 'All'
 
   const itemId = String(oprItemFilter.value || '').trim()
@@ -2655,10 +2655,10 @@ function normalizeOprMetaRow(row: any): OprItemMeta | null {
 async function hydrateOprFilters(projectId: string) {
   const pid = String(projectId || '').trim()
   if (!pid) { oprCategories.value = []; oprItemsForFilter.value = []; return }
-  oprAddonRequired.value = false
+  oprUnavailable.value = false
   oprFiltersLoading.value = true
   try {
-    const { data } = await http.get(`/api/projects/${pid}/opr/categories`)
+    const { data } = await http.get(`/api/projects/${pid}/opr/link/categories`)
     const list = Array.isArray(data) ? data.map(normalizeOprCategoryRow).filter(Boolean) as OprCategoryMeta[] : []
     list.sort((a, b) => (Number(a.sortOrder ?? 9999) - Number(b.sortOrder ?? 9999)) || a.name.localeCompare(b.name))
     oprCategories.value = list
@@ -2670,9 +2670,8 @@ async function hydrateOprFilters(projectId: string) {
       oprItemsForFilter.value = []
     }
   } catch (e: any) {
-    const code = e?.response?.data?.code
-    if (code === 'OPR_ADDON_REQUIRED' || e?.response?.status === 402) {
-      oprAddonRequired.value = true
+    if (e?.response?.status === 402) {
+      oprUnavailable.value = true
       oprCategories.value = []
       oprItemsForFilter.value = []
       oprCategoryFilter.value = 'All'
@@ -2690,10 +2689,10 @@ async function hydrateOprFilters(projectId: string) {
 async function hydrateOprItemsForProject(projectId: string) {
   const pid = String(projectId || '').trim()
   if (!pid) { oprItemsForFilter.value = []; return }
-  if (oprAddonRequired.value) { oprItemsForFilter.value = []; return }
+  if (oprUnavailable.value) { oprItemsForFilter.value = []; return }
   oprItemsLoading.value = true
   try {
-    const { data } = await http.get(`/api/projects/${pid}/opr/items`, {
+    const { data } = await http.get(`/api/projects/${pid}/opr/link/items`, {
       headers: {},
       params: { includeArchived: 1 },
     })
@@ -2715,9 +2714,8 @@ async function hydrateOprItemsForProject(projectId: string) {
       if (it && it.categoryId) oprCategoryFilter.value = String(it.categoryId)
     }
   } catch (e: any) {
-    const code = e?.response?.data?.code
-    if (code === 'OPR_ADDON_REQUIRED' || e?.response?.status === 402) {
-      oprAddonRequired.value = true
+    if (e?.response?.status === 402) {
+      oprUnavailable.value = true
       oprItemsForFilter.value = []
       oprCategoryFilter.value = 'All'
       oprItemFilter.value = 'All'
@@ -2733,10 +2731,10 @@ async function hydrateOprItemsForProject(projectId: string) {
 async function hydrateOprItemMeta(projectId: string, ids: string[]) {
   const pid = String(projectId || '').trim()
   if (!pid || !Array.isArray(ids) || ids.length === 0) { oprItemMetaById.value = {}; return }
-  oprAddonRequired.value = false
+  oprUnavailable.value = false
   oprMetaLoading.value = true
   try {
-    const { data } = await http.get(`/api/projects/${pid}/opr/items`, {
+    const { data } = await http.get(`/api/projects/${pid}/opr/link/items`, {
       headers: {},
       params: { ids: ids.slice(0, 150).join(','), includeArchived: 1 },
     })
@@ -2749,9 +2747,8 @@ async function hydrateOprItemMeta(projectId: string, ids: string[]) {
     }
     oprItemMetaById.value = map
   } catch (e: any) {
-    const code = e?.response?.data?.code
-    if (code === 'OPR_ADDON_REQUIRED' || e?.response?.status === 402) {
-      oprAddonRequired.value = true
+    if (e?.response?.status === 402) {
+      oprUnavailable.value = true
       oprItemMetaById.value = {}
       hasOprFilter.value = false
       return

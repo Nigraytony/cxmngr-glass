@@ -107,15 +107,15 @@ export async function fetchAzureRecordPhotos(projectId: string, type: 'Issue' | 
   return out
 }
 
-/** OPR items linked to the issue (best effort — the OPR module is an add-on). */
+/** OPR items linked to the issue (best effort). */
 async function fetchOprItems(projectId: string, ids: string[]): Promise<Array<{ ref: string; text: string; category: string }>> {
   if (!projectId || !ids.length) return []
   try {
-    const res = await http.get(`/api/projects/${projectId}/opr/items`, { params: { ids: ids.join(','), includeArchived: true } })
+    const res = await http.get(`/api/projects/${projectId}/opr/link/items`, { params: { ids: ids.join(','), includeArchived: true } })
     const items: any[] = Array.isArray(res.data?.items) ? res.data.items : (Array.isArray(res.data) ? res.data : [])
     const cats: Record<string, string> = {}
     try {
-      const cres = await http.get(`/api/projects/${projectId}/opr/categories`)
+      const cres = await http.get(`/api/projects/${projectId}/opr/link/categories`)
       const list: any[] = Array.isArray(cres.data?.categories) ? cres.data.categories : (Array.isArray(cres.data) ? cres.data : [])
       for (const cat of list) cats[String(cat._id || cat.id || '')] = String(cat.name || cat.title || '')
     } catch (e) { /* category names are decoration */ }

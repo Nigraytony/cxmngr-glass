@@ -147,8 +147,8 @@ http.interceptors.response.use(
         }
       }
 
-      // A project without the OPR add-on isn't a payment problem, and the app asks
-      // about OPR in the background; the OPR screens explain the add-on themselves.
+      // A project without the OPR Workshop isn't a payment problem, and the app asks
+      // about it in the background; the Workshop page explains the add-on itself.
       if ((status === 402 && payload?.code !== 'OPR_ADDON_REQUIRED') || payload?.code === 'PLAN_LIMIT_REACHED') {
         maybeShowPlanLimitToast(payload)
       }
