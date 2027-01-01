@@ -842,6 +842,12 @@
             >
               Only a project admin or this project's billing admin can change the plan or see payment details.
             </p>
+            <PlanDetails
+              v-if="!canManageBilling && currentPlanDetails"
+              :plan="currentPlanDetails"
+              current
+              :has-opr="hasOprAddon"
+            />
             <template v-if="canManageBilling">
               <div class="p-4 rounded-lg bg-white/5 border border-white/10">
                 <label class="block text-sm font-medium mb-2">Choose a plan</label>
@@ -881,42 +887,20 @@
 
                 <div class="mt-2">
                   <span
-                    v-if="project && project.stripePriceId && project.stripePriceId === selectedPrice"
+                    v-if="isCurrentPlanSelected"
                     class="inline-block px-2 py-1 text-xs bg-white/10 rounded-full"
                   >Current plan</span>
                 </div>
 
                 <!-- Selected plan details -->
-                <div
+                <PlanDetails
                   v-if="selectedPlanDetails"
-                  class="mt-4 p-3 rounded-lg bg-white/5 border border-white/10"
-                >
-                  <div class="flex items-center justify-between">
-                    <div class="font-medium text-white">
-                      {{ selectedPlanDetails.name }}
-                    </div>
-                    <div class="text-white/80">
-                      {{ selectedPlanDetails.price }}
-                    </div>
-                  </div>
-                  <p
-                    v-if="selectedPlanDetails.summary"
-                    class="text-sm text-white/70 mt-1"
-                  >
-                    {{ selectedPlanDetails.summary }}
-                  </p>
-                  <ul
-                    v-if="selectedPlanDetails.features && selectedPlanDetails.features.length"
-                    class="mt-2 list-disc list-inside text-white/80 text-sm space-y-1"
-                  >
-                    <li
-                      v-for="(f, i) in selectedPlanDetails.features"
-                      :key="i"
-                    >
-                      {{ f }}
-                    </li>
-                  </ul>
-                </div>
+                  class="mt-4"
+                  :plan="selectedPlanDetails"
+                  :current="isCurrentPlanSelected"
+                  :has-opr="hasOprAddon"
+                  can-buy
+                />
 
                 <div class="mt-4 flex gap-3">
                   <button
@@ -2677,9 +2661,11 @@ import PermissionsModal from '../../components/PermissionsModal.vue'
 import ProjectReportSettingsCard from '../../components/projects/ProjectReportSettingsCard.vue'
 import BillingCardForm from '../../components/BillingCardForm.vue'
 import Spinner from '../../components/Spinner.vue'
+import PlanDetails from '../../components/PlanDetails.vue'
 import AiModelPicker from '../../components/ai/AiModelPicker.vue'
 import type { AiModel, AiProvider } from '../../utils/aiModels'
-import { PLAN_FEATURES } from '../../utils/planAccess'
+import { PLAN_FEATURES, planKeyOf } from '../../utils/planAccess'
+import { planBenefits } from '../../utils/planBenefits'
 import { includedResetDate, type IncludedAi } from '../../utils/includedAi'
 // inlineConfirm removed (unused in this file)
 
@@ -4779,20 +4765,28 @@ const billingAdminOptions = computed(() => {
 // Plan details shown in the UI when a selection is made
 const planDetailsById = ref<Record<string, any>>({})
 
+// The project's own plan: by price, else by tier, as the server decides it.
+const currentPlanDetails = computed(() => {
+  const byId = planDetailsById.value
+  return byId[String(billingSummary.value?.priceId || project.value?.stripePriceId || '')] || byId[planKeyOf(project.value)] || null
+})
+const hasOprAddon = computed(() => Boolean(project.value?.addons?.oprWorkshop?.enabled))
+const isCurrentPlanSelected = computed(() => Boolean(selectedPlanDetails.value && selectedPlanDetails.value === currentPlanDetails.value))
+
 const selectedPlanDetails = computed(() => {
   const id = selectedPrice.value;
   if (!id) return null;
   const info = (planDetailsById.value && planDetailsById.value[id]) || null;
   if (info) return info;
   const p = (prices.value || []).find(x => x.id === id);
-  if (!p) return null;
+  // Not one of the plans on offer: the project's own, from an earlier price.
+  if (!p) return currentPlanDetails.value;
   // Fallback: derive name/price from label if not found in map
-  const parts = String(p.label).split('–');
+  const parts = String(p.label).split(/[–—]/);
   return {
     name: parts[0]?.trim() || 'Selected Plan',
     price: parts[1]?.trim() || '',
-    summary: '',
-    features: []
+    summary: ''
   };
 });
 
@@ -4816,6 +4810,8 @@ function resolvePriceId(sel: unknown) {
 function resolveCurrentPlanId() {
   if (billingSummary.value?.priceId) return String(billingSummary.value.priceId)
   if (project.value?.stripePriceId) return String(project.value.stripePriceId)
+  const byKey = prices.value.find((p) => p.key === planKeyOf(project.value))
+  if (byKey) return String(byKey.id)
   if (project.value?.subscriptionTier) return String(project.value.subscriptionTier)
   return prices.value.length ? String(prices.value[0].id) : null
 }
@@ -4837,13 +4833,13 @@ async function loadPlansAndSelect() {
     const details: Record<string, any> = {};
     for (const p of list) {
       const id = String(p.priceId || p.key || '');
-      const parts = String(p.label || p.name || '').split('–');
+      const parts = String(p.label || p.name || '').split(/[–—]/);
       const entry = {
         key: p.key,
         name: (p.name || parts[0] || 'Plan').toString().trim(),
         price: (p.price || (parts[1] || '')).toString().trim(),
         summary: p.summary || '',
-        features: Array.isArray(p.features) ? p.features : [],
+        benefits: planBenefits(p),
       };
       details[id] = entry;
       if (p.key) details[p.key] = entry;
@@ -4855,7 +4851,9 @@ async function loadPlansAndSelect() {
       selectedPrice.value = resolved;
       if (!prices.value.find(p => p.id === resolved)) {
         prices.value.push({ id: resolved, priceId: resolved, label: planLabel.value || resolved, key: resolved, name: planLabel.value || resolved });
-        planDetailsById.value[resolved] = { key: resolved, name: planLabel.value || resolved, price: '', summary: '', features: [] };
+        // A price from before the current plans: what it includes goes by the tier.
+        const benefits = details[planKeyOf(project.value)]?.benefits || []
+        planDetailsById.value[resolved] = { key: resolved, name: planLabel.value || resolved, price: '', summary: '', benefits };
       }
     }
   } catch (err) {
@@ -4863,7 +4861,7 @@ async function loadPlansAndSelect() {
     const fallbackId = resolveCurrentPlanId();
     if (fallbackId) {
       prices.value = [{ id: fallbackId, priceId: fallbackId, label: planLabel.value || fallbackId, key: fallbackId, name: planLabel.value || fallbackId }];
-      planDetailsById.value[fallbackId] = { key: fallbackId, name: planLabel.value || fallbackId, price: '', summary: '', features: [] };
+      planDetailsById.value[fallbackId] = { key: fallbackId, name: planLabel.value || fallbackId, price: '', summary: '' };
       selectedPrice.value = fallbackId;
     }
   }
