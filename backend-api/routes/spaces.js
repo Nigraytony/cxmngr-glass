@@ -22,6 +22,8 @@ const path = require('path');
 const sanitizeHtml = require('sanitize-html');
 const { tryDeleteLocalUpload } = require('../utils/uploads')
 const { buildSafeRegex } = require('../utils/search')
+const { readExplicitVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock')
+const { applyClientId } = require('../utils/clientId')
 const { normalizeLogEvent } = require('../utils/logEvent')
 const { logCreated, logUpdated, logDeleted, isServerEntry, readLogs, personName } = require('../utils/recordLog')
 
@@ -171,8 +173,13 @@ router.post(
       return res.status(400).send({ error: 'Invalid project ID' });
     }
 
+    // A record made offline brings its own id, and may be sent more than once.
+    const cid = await applyClientId(Space, req, req.body.project, { projectField: 'project' })
+    if (cid.handled) return res.status(cid.status).send(cid.body)
+
     // Create a new space from request body
     const space = new Space({
+      ...(cid.id ? { _id: cid.id } : {}),
       tag: req.body.tag || '',
       title: req.body.title || '',
       type: req.body.type || '',
@@ -408,6 +415,8 @@ router.get('/project/:projectId', auth, requireObjectIdParam('projectId'), requi
     const perPage = Math.min(200, Math.max(1, parseInt(req.query.perPage, 10) || 50))
     const sortBy = normalizeSortBy(req.query.sortBy, LIST_SORT_FIELDS, 'updatedAt')
     const sortDir = normalizeSortDir(req.query.sortDir)
+    // The offline copy needs every field the edit page can change.
+    const includeDetails = String(req.query.includeDetails || '') === '1'
     const filter = { project: req.params.projectId }
     if (req.query.type !== undefined) {
       const v = normalizeOptionalFilterString(req.query.type)
@@ -429,8 +438,8 @@ router.get('/project/:projectId', auth, requireObjectIdParam('projectId'), requi
     }
     const total = await Space.countDocuments(filter)
     const items = await Space.find(filter)
-      .select(LIGHT_FIELDS)
-      .sort({ [sortBy]: sortDir })
+      .select(includeDetails ? '-logs -attachments' : LIGHT_FIELDS)
+      .sort({ [sortBy]: sortDir, _id: 1 })
       .skip((page - 1) * perPage)
       .limit(perPage)
       .lean()
@@ -543,10 +552,10 @@ router.patch('/:id', auth, requireObjectIdParam('id'), lookupSpaceProject, requi
     }
 
     const before = await Space.findById(req.params.id).select('-logs')
-    const space = await Space.findByIdAndUpdate(req.params.id, incoming, { new: true, runValidators: true });
-    if (!space) {
-      return res.status(404).send();
-    }
+    const result = await applyOptimisticUpdate(Space, req.params.id, incoming, readExplicitVersion(req), { new: true, runValidators: true });
+    if (result.notFound) return res.status(404).send();
+    if (result.conflict) return sendConflict(res, result.current);
+    const space = result.updated
     await logUpdated('spaces', before, space, req.user)
     res.status(200).send(space);
   } catch (error) {

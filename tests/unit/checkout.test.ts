@@ -231,7 +231,7 @@ describe('checkoutProject', () => {
 
     const summary = await checkoutProject('p1', { repos })
 
-    expect(summary).toEqual({ projectId: 'p1', activities: 1, issues: 1, equipment: 1, actions: 1 })
+    expect(summary).toMatchObject({ projectId: 'p1', activities: 1, issues: 1, equipment: 1, actions: 1 })
     expect(await db.activities.count()).toBe(1)
     expect(await db.issues.count()).toBe(1)
     expect(await db.equipment.count()).toBe(1)

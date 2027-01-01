@@ -450,7 +450,7 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import RecordLogs from '../../components/RecordLogs.vue'
-import { http } from '../../utils/http'
+import { tasksRepository } from '../../data/tasksRepository'
 import { useProjectStore } from '../../stores/project'
 import { useActivitiesStore } from '../../stores/activities'
 import { useUiStore } from '../../stores/ui'
@@ -746,10 +746,10 @@ async function load(taskId) {
   const requestedId = String(taskId || '').trim()
   if (!requestedId || requestedId === 'new') return
   try {
-    const r = await http.get(`/api/tasks/${requestedId}`)
+    const data = await tasksRepository.get(requestedId)
     // If the route changed while we were loading, ignore stale results.
     if (requestedId !== String(id.value || '').trim()) return
-    Object.assign(task.value, r.data)
+    Object.assign(task.value, data)
     if (typeof task.value.autoCost !== 'boolean') task.value.autoCost = true
     task.value.expenses = normalizeExpenses(task.value.expenses || defaultExpenses)
     task.value.tags = normalizeTags(task.value.tags)
@@ -781,8 +781,7 @@ async function save() {
       task.value.cost = Number.isFinite(autoVal) ? autoVal : task.value.cost
     }
     if (id.value === 'new') {
-      const res = await http.post('/api/tasks', task.value)
-      const created = res?.data || {}
+      const created = (await tasksRepository.create(task.value)) || {}
       const createdId = String(created._id || created.id || '')
       if (createdId) {
         Object.assign(task.value, created)
@@ -793,8 +792,7 @@ async function save() {
         ui.showSuccess('Saved')
       }
     } else {
-      const res = await http.patch(`/api/tasks/${id.value}`, task.value)
-      const updated = res?.data || null
+      const updated = (await tasksRepository.update(id.value, task.value))?.data || null
       if (updated && typeof updated === 'object') Object.assign(task.value, updated)
       ui.showSuccess('Saved')
     }

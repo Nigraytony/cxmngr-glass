@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import http from '../utils/http'
+import { templatesRepository } from '../data/templatesRepository'
 
 export interface Template {
   id?: string
@@ -72,8 +73,8 @@ export const useTemplatesStore = defineStore('templates', () => {
     error.value = null
     errorCode.value = null
     try {
-      const { data } = await http.get(`${API_BASE}/project/${projectId}`)
-      items.value = Array.isArray(data) ? data.map((d: any) => ({ ...d, id: d._id })) : []
+      const list = await templatesRepository.listByProject(projectId)
+      items.value = list.map((d: any) => ({ ...d, id: d._id }))
     } catch (e: any) {
       if (e?.response?.status === 403 && (e?.response?.data?.code === 'FEATURE_NOT_IN_PLAN')) {
         items.value = []
@@ -100,7 +101,8 @@ export const useTemplatesStore = defineStore('templates', () => {
     loading.value = true
     error.value = null
     try {
-      const { data } = await http.get(`${API_BASE}/${id}`)
+      const data = await templatesRepository.get(id)
+      if (!data) throw new Error('Template not found')
       const rec = { ...data, id: data._id }
       const idx = items.value.findIndex(e => (e.id || (e as any)._id) === id)
       if (idx !== -1) items.value.splice(idx, 1, rec)
@@ -115,6 +117,7 @@ export const useTemplatesStore = defineStore('templates', () => {
   }
 
   async function create(e: Template) {
+    templatesRepository.assertOnline()
     const payload: any = { ...e }
     if (payload.id) delete payload.id
     if (payload._id) delete payload._id
@@ -125,6 +128,7 @@ export const useTemplatesStore = defineStore('templates', () => {
   }
 
   async function update(e: Template & { id: string }) {
+    templatesRepository.assertOnline()
     const id = e.id || (e as any)._id
     if (!id) throw new Error('Missing template id')
     const payload: any = { ...e }
@@ -148,6 +152,7 @@ export const useTemplatesStore = defineStore('templates', () => {
   }
 
   async function updateFields(id: string, payload: Partial<Template>) {
+    templatesRepository.assertOnline()
     if (!id) throw new Error('Missing template id')
     let data: any
     try {
@@ -168,6 +173,7 @@ export const useTemplatesStore = defineStore('templates', () => {
 
   // Convenience helper: update only components with normalization identical to Equipment
   async function updateComponents(id: string, components: NonNullable<Template['components']>) {
+    templatesRepository.assertOnline()
     if (!id) throw new Error('Missing template id')
     const payloadList = (components || []).map((c: any) => {
       let attrs: any = c?.attributes || {}
@@ -193,11 +199,13 @@ export const useTemplatesStore = defineStore('templates', () => {
   }
 
   async function remove(id: string) {
+    templatesRepository.assertOnline()
     await http.delete(`${API_BASE}/${id}`)
     items.value = items.value.filter(e => (e.id || (e as any)._id) !== id)
   }
 
   async function duplicate(id: string, opts?: { tag?: string }) {
+    templatesRepository.assertOnline()
     if (!id) throw new Error('Missing template id')
     const desiredTag = opts?.tag || ''
     // Try server-side duplicate if available (may not exist)

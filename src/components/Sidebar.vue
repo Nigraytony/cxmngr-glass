@@ -491,7 +491,7 @@ import { useRoute } from 'vue-router'
   import { useProjectStore } from '../stores/project'
   import { useAuthStore } from '../stores/auth'
   import { useOprStore } from '../stores/opr'
-import http from '../utils/http'
+import { tasksRepository } from '../data/tasksRepository'
 import SidebarOfflineControl from './SidebarOfflineControl.vue'
 import { planIncludes } from '../utils/planAccess'
 
@@ -748,8 +748,7 @@ async function fetchProcessTasks(projectId, { force = false } = {}) {
   processLoading.value = true
   processError.value = ''
   try {
-    const resp = await http.get('/api/tasks', { params: { projectId: pid, limit: 1000 } })
-    const tasks = resp?.data?.tasks || []
+    const tasks = await tasksRepository.list({ projectId: pid, limit: 1000 })
     processTasks.value = (Array.isArray(tasks) ? tasks : []).filter((t) => {
       if (!t) return false
       if (t.deleted === true) return false

@@ -27,7 +27,7 @@ describe('checkoutProject — hydration tolerance', () => {
 
     const summary = await checkoutProject('p1', { repos })
 
-    expect(summary).toEqual({ projectId: 'p1', activities: 0, issues: 1, equipment: 1, actions: 0 })
+    expect(summary).toMatchObject({ projectId: 'p1', activities: 0, issues: 1, equipment: 1, actions: 0 })
     expect(await db.issues.count()).toBe(1)
     expect(await db.activities.count()).toBe(0)
     expect((await db.meta.get('checkout'))?.projectId).toBe('p1')

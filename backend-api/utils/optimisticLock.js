@@ -37,6 +37,14 @@ function readExpectedVersion(req) {
 }
 
 /**
+ * For routes whose pages send a whole record back, old `__v` included: only an
+ * explicit `expectedVersion` asks for the check there.
+ */
+function readExplicitVersion(req) {
+  return readExpectedVersion({ body: { __v: req && req.body ? req.body.expectedVersion : undefined } })
+}
+
+/**
  * Apply an update with optional optimistic-concurrency check.
  *
  * @param {mongoose.Model} Model
@@ -94,6 +102,7 @@ function sendConflict(res, current) {
 
 module.exports = {
   readExpectedVersion,
+  readExplicitVersion,
   applyOptimisticUpdate,
   sendConflict,
   STALE_VERSION_CODE,

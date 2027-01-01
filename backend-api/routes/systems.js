@@ -15,6 +15,8 @@ const { requireBodyField, requireObjectIdBody, requireObjectIdParam, isObjectId 
 const { checklistProgress } = require('../utils/checklistProgress');
 const { cascadeSystem } = require('../utils/cascadeDelete');
 const { deleteEntityMedia } = require('../utils/entityMedia');
+const { readExplicitVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock');
+const { applyClientId } = require('../utils/clientId');
 const { contentFilter } = require('../utils/recordContent');
 const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog');
 
@@ -344,6 +346,11 @@ router.post(
         payload.parentSystem = null;
       }
 
+      // A record made offline brings its own id, and may be sent more than once.
+      const cid = await applyClientId(System, req, payload.projectId);
+      if (cid.handled) return res.status(cid.status).json(cid.status === 200 ? await systemFor(req.user, cid.body.toObject()) : cid.body);
+      if (cid.id) payload._id = cid.id;
+
       const sys = new System(payload);
       await sys.save();
       await logCreated('systems', sys, req.user);
@@ -469,13 +476,10 @@ router.patch(
       }
 
       const before = await System.findById(id).lean();
-      const updated = await System.findByIdAndUpdate(
-        id,
-        { $set: incoming },
-        { new: true, runValidators: true }
-      ).lean();
-
-      if (!updated) return res.status(404).json({ error: 'System not found' });
+      const result = await applyOptimisticUpdate(System, id, incoming, readExplicitVersion(req), { new: true, runValidators: true, lean: true });
+      if (result.notFound) return res.status(404).json({ error: 'System not found' });
+      if (result.conflict) return sendConflict(res, await systemFor(req.user, result.current));
+      const updated = result.updated;
       await logUpdated('systems', before, updated, req.user);
       return res.status(200).json(await systemFor(req.user, updated));
     } catch (err) {

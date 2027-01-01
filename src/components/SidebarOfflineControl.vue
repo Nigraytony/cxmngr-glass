@@ -44,6 +44,12 @@
         <p class="text-xs text-white/70">
           Checked out · <span class="text-white">{{ store.pendingCount }}</span> pending
         </p>
+        <p
+          v-if="savedText"
+          class="mt-0.5 text-xs text-white/50"
+        >
+          Saved on this device: {{ savedText }}
+        </p>
         <button
           v-if="store.reviewCount"
           class="mt-1.5 w-full rounded-md border border-amber-400/40 bg-amber-500/25 px-2 py-1.5 text-sm font-medium hover:bg-amber-500/35 disabled:opacity-50"
@@ -103,6 +109,15 @@ const reviewOpen = ref(false)
 const projectId = computed(() =>
   String(projectStore.currentProjectId || localStorage.getItem('selectedProjectId') || ''))
 
+const KINDS: Record<string, [string, string]> = {
+  equipment: ['equipment', 'equipment'], systems: ['system', 'systems'], spaces: ['space', 'spaces'], activities: ['activity', 'activities'],
+  actions: ['action', 'actions'], issues: ['issue', 'issues'], tasks: ['task', 'tasks'], templates: ['template', 'templates'],
+}
+const savedText = computed(() => Object.entries(KINDS)
+  .filter(([kind]) => store.saved[kind])
+  .map(([kind, [one, many]]) => `${store.saved[kind]} ${store.saved[kind] === 1 ? one : many}`)
+  .join(', '))
+
 const statusTitle = computed(() => {
   const net = store.isOnline ? 'online' : 'offline'
   return store.isCheckedOut
@@ -121,15 +136,8 @@ async function onCheckout() {
   if (!projectId.value) return
   busy.value = true
   try {
-    const s = await store.checkout(projectId.value)
-    const counts: Array<[number, string]> = [
-      [s.activities, 'activities'],
-      [s.issues, 'issues'],
-      [s.equipment, 'equipment'],
-      [s.actions, 'actions'],
-    ]
-    const parts = counts.filter(([n]) => n > 0).map(([n, label]) => `${n} ${label}`)
-    ui.showSuccess(parts.length ? `Checked out: ${parts.join(', ')}` : 'Checked out (no existing records)')
+    await store.checkout(projectId.value)
+    ui.showSuccess(savedText.value ? `Checked out: ${savedText.value}` : 'Checked out (no existing records)')
   } catch (e: any) {
     ui.showError(e?.message || 'Checkout failed')
   } finally {

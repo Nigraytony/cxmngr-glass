@@ -1,7 +1,7 @@
 // Checkout / check-in engine (offline Phase 1 — see docs/offline_phase1_design.md).
 //
-//  - checkoutProject(): pull a project's Assets/Activities/Issues (+ Actions)
-//    into IndexedDB for offline use.
+//  - checkoutProject(): pull a project's equipment, activities (+ actions), issues,
+//    spaces, systems, tasks and templates into IndexedDB for offline use.
 //  - checkInProject(): replay the outbox back through the repositories. Edits
 //    are merged with what teammates changed meanwhile (merge.ts); a real clash
 //    stays queued as `op.review` until the user answers it.
@@ -11,19 +11,27 @@
 // without a network. Defaults to the real repositories.
 import { db, type OutboxOp, type OpReview, type CheckoutMeta } from './db'
 import { outbox } from './outbox'
-import { mergeRecord } from './merge'
+import { mergeRecord, changedSince } from './merge'
 import { setReplaying } from './offlineGate'
 import { syncPendingPhotos, pendingPhotoCount, removePhotosFor } from './offlinePhotos'
 import activitiesRepository from './activitiesRepository'
 import issuesRepository from './issuesRepository'
 import equipmentRepository from './equipmentRepository'
 import actionsRepository from './actionsRepository'
+import spacesRepository, { withProjectId } from './spacesRepository'
+import systemsRepository from './systemsRepository'
+import tasksRepository from './tasksRepository'
+import templatesRepository from './templatesRepository'
 
 export interface CheckInRepos {
   activities: any
   issues: any
   equipment: any
   actions: any
+  spaces?: any
+  systems?: any
+  tasks?: any
+  templates?: any
 }
 
 const defaultRepos: CheckInRepos = {
@@ -31,6 +39,10 @@ const defaultRepos: CheckInRepos = {
   issues: issuesRepository,
   equipment: equipmentRepository,
   actions: actionsRepository,
+  spaces: spacesRepository,
+  systems: systemsRepository,
+  tasks: tasksRepository,
+  templates: templatesRepository,
 }
 
 function repoFor(entity: string, repos: CheckInRepos): any {
@@ -39,6 +51,9 @@ function repoFor(entity: string, repos: CheckInRepos): any {
     case 'issue': return repos.issues
     case 'equipment': return repos.equipment
     case 'action': return repos.actions
+    case 'space': return repos.spaces
+    case 'system': return repos.systems
+    case 'task': return repos.tasks
     default: throw new Error(`Unknown entity type: ${entity}`)
   }
 }
@@ -90,12 +105,65 @@ async function listAllIssues(repos: CheckInRepos, projectId: string): Promise<an
   }
 }
 
+// The records added to checkout later. Someone's role or plan may not include
+// them; that must not keep the rest from being checked out.
+async function fetchExtras(repos: CheckInRepos, projectId: string) {
+  const load = async (fn?: () => Promise<any[]>): Promise<any[]> => {
+    try {
+      return (await fn?.()) || []
+    } catch (e: any) {
+      if (e?.response?.status === 403) return []
+      throw e
+    }
+  }
+  const [spaces, systems, tasks, templates] = await Promise.all([
+    load(repos.spaces && (() => repos.spaces.listByProject(projectId, { details: true }))),
+    load(repos.systems && (() => repos.systems.listByProject(projectId))),
+    load(repos.tasks && (() => repos.tasks.listAll(projectId))),
+    load(repos.templates && (() => repos.templates.listByProject(projectId, { details: true }))),
+  ])
+  return { spaces: spaces.map(withProjectId), systems, tasks, templates }
+}
+
+type Extras = Awaited<ReturnType<typeof fetchExtras>>
+
+// Call inside a transaction on these tables.
+async function saveExtras(projectId: string, extras: Extras): Promise<Record<string, number>> {
+  const saved: Record<string, number> = {}
+  for (const [name, rows] of Object.entries(extras) as Array<[keyof Extras, any[]]>) {
+    await db[name].where('projectId').equals(projectId).delete()
+    if (rows.length) await db[name].bulkPut(rows)
+    saved[name] = rows.length
+  }
+  return saved
+}
+
+/** Complete a checkout made by an app version that saved fewer kinds of records. Needs the network. */
+export async function completeCheckout(opts: { repos?: CheckInRepos } = {}): Promise<boolean> {
+  const meta = await db.meta.get('checkout')
+  if (!meta || meta.saved) return false
+  const extras = await fetchExtras(opts.repos || defaultRepos, meta.projectId)
+  return db.transaction('rw', [db.spaces, db.systems, db.tasks, db.templates, db.activities, db.issues, db.equipment, db.actions, db.meta], async () => {
+    const now = await db.meta.get('checkout')
+    if (!now || now.saved || now.projectId !== meta.projectId) return false
+    const saved: Record<string, number> = {}
+    for (const name of ['equipment', 'activities', 'issues', 'actions'] as const) saved[name] = await db[name].where('projectId').equals(meta.projectId).count()
+    Object.assign(saved, await saveExtras(meta.projectId, extras))
+    await db.meta.put({ ...now, saved })
+    return true
+  })
+}
+
 export interface CheckoutSummary {
   projectId: string
   activities: number
   issues: number
   equipment: number
   actions: number
+  spaces: number
+  systems: number
+  tasks: number
+  templates: number
 }
 
 export interface CheckoutGrantMeta {
@@ -123,10 +191,11 @@ export async function checkoutProject(
     }
   }
 
-  const [activities, issues, equipment] = await Promise.all([
+  const [activities, issues, equipment, extras] = await Promise.all([
     hydrate(() => repos.activities.list({ projectId })),
     hydrate(() => listAllIssues(repos, projectId)),
     hydrate(() => repos.equipment.listByProject(projectId)),
+    fetchExtras(repos, projectId),
   ])
   // Upgrade the light list payloads to full detail records for offline use.
   const [fullActivities, fullIssues, fullEquipment] = await Promise.all([
@@ -142,7 +211,18 @@ export async function checkoutProject(
   )
   const actions = actionLists.flat()
 
-  await db.transaction('rw', db.activities, db.issues, db.equipment, db.actions, db.meta, async () => {
+  const counts = {
+    activities: activities?.length || 0,
+    issues: issues?.length || 0,
+    equipment: equipment?.length || 0,
+    actions: actions?.length || 0,
+    spaces: extras.spaces.length,
+    systems: extras.systems.length,
+    tasks: extras.tasks.length,
+    templates: extras.templates.length,
+  }
+
+  await db.transaction('rw', [db.activities, db.issues, db.equipment, db.actions, db.spaces, db.systems, db.tasks, db.templates, db.meta], async () => {
     // Replace any prior copy of this project's data.
     await db.activities.where('projectId').equals(projectId).delete()
     await db.issues.where('projectId').equals(projectId).delete()
@@ -152,6 +232,7 @@ export async function checkoutProject(
     if (fullIssues?.length) await db.issues.bulkPut(fullIssues)
     if (fullEquipment?.length) await db.equipment.bulkPut(fullEquipment)
     if (actions?.length) await db.actions.bulkPut(actions)
+    await saveExtras(projectId, extras)
     await db.meta.put({
       key: 'checkout',
       projectId,
@@ -159,16 +240,11 @@ export async function checkoutProject(
       deviceId: opts.grant?.deviceId,
       grant: opts.grant?.grant,
       grantExpiresAt: opts.grant?.grantExpiresAt,
+      saved: counts,
     })
   })
 
-  return {
-    projectId,
-    activities: activities?.length || 0,
-    issues: issues?.length || 0,
-    equipment: equipment?.length || 0,
-    actions: actions?.length || 0,
-  }
+  return { projectId, ...counts }
 }
 
 // ---- Check-in (replay outbox) -------------------------------------------
@@ -223,7 +299,10 @@ async function mergeAndSend(op: OutboxOp, repo: any): Promise<Outcome> {
 
 // New records go first, in the order they can refer to each other, so that edits
 // linking to them (coalesced into an older queue entry) find them on the server.
-const CREATE_ORDER = ['equipment', 'activity', 'action', 'issue']
+const CREATE_ORDER = ['space', 'system', 'equipment', 'activity', 'action', 'issue', 'task']
+
+// The server doesn't keep a reliable version of these, so compare the contents instead.
+const COMPARED = new Set(['action', 'space', 'system', 'task'])
 function inSendOrder(ops: OutboxOp[]): OutboxOp[] {
   const rank = (op: OutboxOp) => (op.op === 'create' ? CREATE_ORDER.indexOf(op.entity) : CREATE_ORDER.length)
   return [...ops].sort((a, b) => rank(a) - rank(b) || (a.id ?? 0) - (b.id ?? 0))
@@ -270,14 +349,15 @@ async function replayOp(op: OutboxOp, repos: CheckInRepos): Promise<Outcome> {
     const seen = `${theirs.__v}/${theirs.updatedAt}`
     const agreed = op.choices?.delete?.seen === seen
     // Without a version (older queue entries) there is nothing to compare.
-    const changed = typeof op.expectedVersion === 'number' && op.expectedVersion !== theirs.__v
+    const changed = COMPARED.has(op.entity) && op.base
+      ? changedSince(op.base, theirs)
+      : typeof op.expectedVersion === 'number' && op.expectedVersion !== theirs.__v
     if (changed && !agreed) return { review: { kind: 'changed', seen } }
     await repo.remove(op.entityId, op.projectId)
     return {}
   }
 
-  // Actions have no version check on the server, so always compare those.
-  if (op.entity === 'action' || typeof op.expectedVersion !== 'number' || op.choices || op.review) return mergeAndSend(op, repo)
+  if (COMPARED.has(op.entity) || typeof op.expectedVersion !== 'number' || op.choices || op.review) return mergeAndSend(op, repo)
   try {
     const res = await repo.update(op.entityId, op.payload, { expectedVersion: op.expectedVersion })
     return res?.conflict ? await mergeAndSend(op, repo) : {}
@@ -297,6 +377,7 @@ export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promi
   // Force every replayed op onto the network (never the local fallback) for the
   // whole check-in. See offlineGate.useLocal / shouldFallBackToLocal.
   setReplaying(true)
+  const again = new Set<OutboxOp>()
   try {
     for (const op of ops) {
       try {
@@ -320,6 +401,12 @@ export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promi
           // the next attempt.
           report.aborted = true
           break
+        }
+        // Spaces moved around may only fit once the others have moved.
+        if (op.entity === 'space' && op.op === 'update' && !again.has(op)) {
+          again.add(op)
+          ops.push(op)
+          continue
         }
         // Server rejected (4xx/5xx). Keep the op queued with the reason.
         const error = e?.response?.data?.error || e?.message || 'Request failed'

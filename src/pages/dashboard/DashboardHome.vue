@@ -369,7 +369,7 @@ import { useActivitiesStore } from '../../stores/activities'
 import { useEquipmentStore } from '../../stores/equipment'
 import { useSpacesStore } from '../../stores/spaces'
 import { useProjectStore } from '../../stores/project'
-import http from '../../utils/http'
+import { tasksRepository } from '../../data/tasksRepository'
 import { planIncludes } from '../../utils/planAccess'
 
 // Dashboard now driven by live project data via charts component
@@ -390,15 +390,7 @@ async function fetchTasksByProject(projectId) {
   }
   tasksLoading.value = true
   try {
-    const { data } = await http.get('/api/tasks', {
-      params: {
-        projectId,
-        limit: 500,
-        deleted: false,
-      },
-    })
-    const items = data && Array.isArray(data.tasks) ? data.tasks : []
-    tasks.value = items
+    tasks.value = await tasksRepository.list({ projectId, limit: 500, deleted: false })
   } catch (e) {
     tasks.value = []
   } finally {

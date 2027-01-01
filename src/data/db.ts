@@ -10,7 +10,7 @@
 import Dexie, { type Table } from 'dexie'
 import type { Choice, FieldConflict } from './merge'
 
-export type EntityType = 'activity' | 'issue' | 'equipment' | 'action'
+export type EntityType = 'activity' | 'issue' | 'equipment' | 'action' | 'space' | 'system' | 'task'
 export type OpType = 'create' | 'update' | 'delete'
 
 // One queued offline mutation. Replayed in insertion order on check-in.
@@ -46,6 +46,7 @@ export interface CheckoutMeta {
   deviceId?: string
   grant?: string
   grantExpiresAt?: number
+  saved?: Record<string, number> // how many of each were saved, by table name
   user?: any // who checked out, to reopen the app offline (offlineSession.ts)
 }
 
@@ -55,6 +56,10 @@ export class OfflineDb extends Dexie {
   issues!: Table<any, string>
   equipment!: Table<any, string>
   actions!: Table<any, string>
+  spaces!: Table<any, string>
+  systems!: Table<any, string>
+  tasks!: Table<any, string>
+  templates!: Table<any, string>
   photos!: Table<any, string>
   outbox!: Table<OutboxOp, number>
   meta!: Table<CheckoutMeta, string>
@@ -71,6 +76,12 @@ export class OfflineDb extends Dexie {
       photos: 'localId, entity, entityId',
       outbox: '++id, entity, entityId, projectId, createdAt',
       meta: 'key',
+    })
+    this.version(2).stores({
+      spaces: '_id, projectId',
+      systems: '_id, projectId',
+      tasks: '_id, projectId',
+      templates: '_id, projectId',
     })
   }
 }

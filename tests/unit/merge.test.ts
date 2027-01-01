@@ -140,3 +140,21 @@ describe('mergeRecord with comments', () => {
     expect(texts(run(...args, { [q1.path]: { pick: 'mine', seen: q1.seen } }))).toEqual(['-c1'])
   })
 })
+
+describe('rows whose database ids were renewed by a save', () => {
+  const row = (_id: string | undefined, key: string, value: string) => ({ ...(_id ? { _id } : {}), key, value })
+  const base = { attributes: [row('1', 'Area', '40'), row('2', 'Use', 'Lab')] }
+
+  it('are not a change', () => {
+    const mine = { attributes: [row(undefined, 'Area', '40'), row(undefined, 'Use', 'Lab')] }
+    expect(mergeRecord(base, mine, { attributes: [row('8', 'Area', '40'), row('9', 'Use', 'Lab')] })).toEqual({ changes: {}, conflicts: [] })
+  })
+
+  it('still combine, and still clash on the same value', () => {
+    const mine = { attributes: [row(undefined, 'Area', '45'), row(undefined, 'Use', 'Lab')] }
+    expect(mergeRecord(base, mine, { attributes: [row('8', 'Area', '40'), row('9', 'Use', 'Office')] }))
+      .toEqual({ changes: { attributes: [row('8', 'Area', '45'), row('9', 'Use', 'Office')] }, conflicts: [] })
+    expect(mergeRecord(base, mine, { attributes: [row('8', 'Area', '50'), row('9', 'Use', 'Lab')] }).conflicts)
+      .toMatchObject([{ label: 'Attributes › Area › Value', mine: '45', theirs: '50' }])
+  })
+})

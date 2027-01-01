@@ -10,6 +10,8 @@ Each Phase-1 entity has a repository that the matching Pinia store calls instead
 of hitting `http.*` directly:
 
 - `activitiesRepository.ts`, `issuesRepository.ts`, `equipmentRepository.ts`, `actionsRepository.ts`
+- `spacesRepository.ts`, `systemsRepository.ts`, `tasksRepository.ts` (offline side shared in `localRecords.ts`)
+- `templatesRepository.ts` — readable offline, to make equipment from; changed online only
 - `optimistic.ts` — shared `__v` optimistic-concurrency helpers (`withVersion`, `staleVersionConflict`).
 
 Repositories return raw server payloads; stores keep normalization, in-memory
@@ -18,7 +20,7 @@ state, and logging. This is the single place a local/offline path will plug in.
 ## Offline core
 
 - `db.ts` — Dexie schema: entity tables (`activities`, `issues`, `equipment`,
-  `actions`, `projects`), `photos` (blobs), the `outbox`, and `meta` (checkout row).
+  `actions`, `spaces`, `systems`, `tasks`, `templates`, `projects`), `photos` (blobs), the `outbox`, and `meta` (checkout row).
 - `clientId.ts` — client-generated, ObjectId-compatible `_id`s so offline creates
   have a valid id before the server sees them (design decision D2).
 - `outbox.ts` — ordered queue of pending offline mutations (`enqueue`/`all`/`forProject`/`count`/`remove`/`clear`).
@@ -55,9 +57,20 @@ Comments are matched by author and time instead, because one written offline has
 no id yet. Removed activity comments stay in the queued list as
 `{ _id, removed: true }`, which is what the server needs to delete them.
 
-New records are sent before edits, in the order equipment, activities, actions,
-issues. The comments and linked issues of a new record follow as an edit, since
+New records are sent before edits, in the order spaces, systems, equipment,
+activities, actions, issues, tasks. The comments and linked issues of a new record follow as an edit, since
 creating it ignores them and the issues may not exist yet.
+
+Actions, spaces, systems and tasks are always compared with the server by
+content: not everything that changes them there also raises their version.
+Deleting a space or system offline clears the links to it locally, as the server
+does when the delete arrives (`clearLinks`).
+
+`meta.saved` counts what a checkout saved. A checkout without it was made by an
+older app version and is completed when the app is next online (`completeCheckout`).
+
+Pages without offline data are listed in `src/utils/offlinePages.ts`; the layout
+says so instead of showing them empty.
 
 ### Opening the app offline
 
@@ -75,10 +88,9 @@ state in (`setCheckedOutProject`, `setOnline`); repositories call
 we're offline AND the op targets that project. Defaults make it always false, so
 the live app is unchanged until offline mode is activated.
 
-### Status: all four Phase-1 repositories wired
+### Status: wired repositories
 
-`activities`, `issues`, `equipment`, and `actions` repositories all route through
-the gate:
+All repositories above route through the gate:
 - **reads** (`list`/`get`) → IndexedDB when `useLocal()`,
 - **writes** (`create`/`update`/`remove`) → IndexedDB + a coalesced `outbox` op
   (`outbox.recordWrite`), using `clientId` for creates,
@@ -87,7 +99,7 @@ the gate:
 - **photos** queue in `db.photos` (`offlinePhotos.ts`) and upload after the outbox.
 
 Notes per entity: offline-created **issues** have no server `number` until
-check-in; the server doesn't check **action** versions, so check-in compares them itself.
+check-in.
 
 ### Trying it (feature-flagged, OFF by default)
 

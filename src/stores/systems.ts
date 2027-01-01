@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import http from '../utils/http'
+import { OfflineUnsupportedError, useLocal } from '../data/offlineGate'
+import { systemsRepository } from '../data/systemsRepository'
 
 export interface SystemRecord {
   id?: string
@@ -52,8 +54,7 @@ export const useSystemsStore = defineStore('systems', () => {
     error.value = null
     errorCode.value = null
     try {
-      const { data } = await http.get(`${API_BASE}/project/${pid}`)
-      const list = Array.isArray(data) ? data : []
+      const list = await systemsRepository.listByProject(pid)
       items.value = list.map((d: any) => ({ ...d, id: d._id }))
     } catch (e: any) {
       if (e?.response?.status === 403 && (e?.response?.data?.code === 'FEATURE_NOT_IN_PLAN')) {
@@ -81,7 +82,8 @@ export const useSystemsStore = defineStore('systems', () => {
     loading.value = true
     error.value = null
     try {
-      const { data } = await http.get(`${API_BASE}/${id}`)
+      const data = await systemsRepository.get(id)
+      if (!data) throw new Error('System not found')
       const sys = { ...data, id: data._id }
       const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
       if (idx !== -1) items.value.splice(idx, 1, sys)
@@ -99,7 +101,7 @@ export const useSystemsStore = defineStore('systems', () => {
     const body: any = { ...payload }
     if (body.id) delete body.id
     if (body._id) delete body._id
-    const { data } = await http.post(`${API_BASE}`, body)
+    const data = await systemsRepository.create(body)
     const saved = { ...data, id: data._id }
     items.value.push(saved)
     return saved
@@ -112,16 +114,7 @@ export const useSystemsStore = defineStore('systems', () => {
     if (body.id) delete body.id
     if (body._id) delete body._id
 
-    let data: any
-    try {
-      ({ data } = await http.patch(`${API_BASE}/${id}`, body, { headers: { 'Content-Type': 'application/json' } }))
-    } catch (err: any) {
-      if (err?.response?.status === 404 || err?.response?.status === 405) {
-        ({ data } = await http.put(`${API_BASE}/${id}`, body, { headers: { 'Content-Type': 'application/json' } }))
-      } else {
-        throw err
-      }
-    }
+    const { data } = await systemsRepository.update(id, body)
 
     const saved = { ...data, id: data._id || id }
     const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
@@ -137,7 +130,7 @@ export const useSystemsStore = defineStore('systems', () => {
     const body: any = { ...payload }
     if (body.id) delete body.id
     if (body._id) delete body._id
-    const { data } = await http.patch(`${API_BASE}/${id}`, body, { headers: { 'Content-Type': 'application/json' } })
+    const { data } = await systemsRepository.update(id, body)
     const saved = { ...data, id: data._id || id }
     const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
     if (idx !== -1) items.value[idx] = saved
@@ -146,7 +139,7 @@ export const useSystemsStore = defineStore('systems', () => {
   }
 
   async function remove(id: string) {
-    await http.delete(`${API_BASE}/${id}`)
+    await systemsRepository.remove(String(id))
     items.value = items.value.filter(s => (s.id || (s as any)._id) !== id)
   }
 
@@ -161,6 +154,7 @@ export const useSystemsStore = defineStore('systems', () => {
   }>) {
     const pid = String(projectId || '').trim()
     if (!pid) throw new Error('Missing projectId')
+    if (useLocal(pid)) throw new OfflineUnsupportedError('Importing systems needs a connection.')
     const payload = { systems: Array.isArray(systems) ? systems : [] }
     const { data } = await http.post(`${API_BASE}/project/${pid}/bulk-upsert`, payload, { headers: { 'Content-Type': 'application/json' } })
     return data

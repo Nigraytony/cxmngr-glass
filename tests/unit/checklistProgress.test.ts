@@ -1,6 +1,9 @@
+import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import http from '../../src/utils/http'
 import { fetchChecklistProgress } from '../../src/utils/checklistProgress'
+import { db } from '../../src/data/db'
+import { setCheckedOutProject, setOnline } from '../../src/data/offlineGate'
 
 const answers = (systems: () => Promise<any>) => vi.spyOn(http, 'get').mockImplementation(((url: string) => (url.includes('/systems/')
   ? systems()
@@ -20,5 +23,21 @@ describe('checklist progress on the dashboard', () => {
   it('gives no partial number when systems fail to load', async () => {
     answers(() => Promise.reject({ response: { status: 500 } }))
     await expect(fetchChecklistProgress('p1')).rejects.toBeTruthy()
+  })
+  it('counts the local copy offline, by the same rule as the server', async () => {
+    const get = vi.spyOn(http, 'get')
+    const ask = (...questions: any[]) => [{ questions }]
+    await db.equipment.put({ _id: 'e1', projectId: 'p1', checklists: ask({ answer: 'yes' }, { answer: '' }, { answer: null, done: true }) })
+    await db.systems.put({ _id: 's1', projectId: 'p1', checklists: ask({ is_complete: true }, {}) })
+    await db.systems.put({ _id: 's2', projectId: 'p1' })
+    setCheckedOutProject('p1')
+    setOnline(false)
+    try {
+      expect(await fetchChecklistProgress('p1')).toEqual({ answered: 3, total: 5, pct: 60 })
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      setOnline(true)
+      setCheckedOutProject(null)
+    }
   })
 })
