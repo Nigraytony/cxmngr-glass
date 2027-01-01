@@ -2511,6 +2511,7 @@ import html2canvas from 'html2canvas'
 ;(window as any).html2canvas = (window as any).html2canvas || html2canvas
 import axios from 'axios'
 import http from '../../utils/http'
+import { tasksRepository } from '../../data/tasksRepository'
 import { fetchFile } from '../../utils/storedFile'
 import { useRoute, useRouter } from 'vue-router'
 import { useActivitiesStore } from '../../stores/activities'
@@ -3351,8 +3352,7 @@ async function loadLinkedTasks() {
   if (!aid || !pid || aid === 'new') { linkedTasks.value = []; return }
   linkedTasksLoading.value = true
   try {
-    const resp = await http.get('/api/tasks', { params: { projectId: pid, activityId: aid, limit: 1000 } })
-    linkedTasks.value = Array.isArray(resp?.data?.tasks) ? resp.data.tasks : []
+    linkedTasks.value = await tasksRepository.list({ projectId: pid, activityId: aid, limit: 1000 })
   } catch (e) {
     linkedTasks.value = []
   } finally {

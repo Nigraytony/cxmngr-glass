@@ -189,7 +189,6 @@ import { useEquipmentStore } from '../../stores/equipment'
 import { useSpacesStore } from '../../stores/spaces'
 import { useProjectStore } from '../../stores/project'
 import { fetchChecklistProgress, type ChecklistProgress } from '../../utils/checklistProgress'
-import { useLocal } from '../../data/offlineGate'
 import { planIncludes } from '../../utils/planAccess'
 
 type TaskRecord = Record<string, any>
@@ -339,8 +338,7 @@ watch(() => String(projectStore.currentProjectId || ''), async (pid) => {
     checklists.value = progress.total ? progress : null
     checklistsHint.value = progress.total ? `${progress.answered} of ${progress.total} questions answered` : 'No checklist questions yet'
   } catch (e) {
-    // Systems aren't kept offline, so an offline count would differ from the real one.
-    if (isCurrent()) checklistsHint.value = useLocal(pid) ? 'Not available offline' : 'Could not be loaded'
+    if (isCurrent()) checklistsHint.value = 'Could not be loaded'
   }
 }, { immediate: true })
 

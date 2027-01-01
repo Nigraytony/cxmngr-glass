@@ -1157,6 +1157,7 @@ import Spinner from '../../components/Spinner.vue'
 import Modal from '../../components/Modal.vue'
 import BulkAutoTagModal from '../../components/BulkAutoTagModal.vue'
 import http from '../../utils/http'
+import { spacesRepository } from '../../data/spacesRepository'
 import { useProjectStore } from '../../stores/project'
 import { useSpacesStore, type Space } from '../../stores/spaces'
 import ListReportMenu from '../../reports/components/ListReportMenu.vue'
@@ -1191,7 +1192,7 @@ async function fetchAllFilteredSpaces(): Promise<any[]> {
   const perPage = 200
   try {
     for (let p = 1; p <= 25; p++) {
-      const { data } = await http.get('/api/spaces', { params: { ...baseParams, page: p, perPage } })
+      const data = await spacesRepository.page({ ...baseParams, page: p, perPage })
       const items = Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : [])
       out.push(...items)
       const total = Number(data?.total ?? data?.count ?? 0)
@@ -1598,8 +1599,7 @@ async function fetchSpacesPage(projectId?: string) {
     if (search.value) params.search = search.value
     if (typeFilter.value && typeFilter.value !== 'All') params.type = typeFilter.value
     if (sortKey.value) { params.sortBy = sortKey.value; params.sortDir = sortDir.value === 1 ? 'asc' : 'desc' }
-    const res = await http.get('/api/spaces', { params })
-    const data = res && res.data ? res.data : {}
+    const data = (await spacesRepository.page(params)) || {}
     if (Array.isArray(data.items)) serverSpaces.value = data.items.map((s: any) => ({ ...(s || {}), id: s._id || s.id }))
     else if (Array.isArray(data)) serverSpaces.value = data.map((s: any) => ({ ...(s || {}), id: s._id || s.id }))
     else serverSpaces.value = []

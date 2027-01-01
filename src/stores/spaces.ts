@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import http from '../utils/http'
+import { spacesRepository } from '../data/spacesRepository'
 import { useProjectStore } from './project'
 
 export interface Space {
@@ -26,8 +26,6 @@ export interface Space {
   createdAt?: string
   updatedAt?: string
 }
-
-const API_BASE = `/api/spaces`
 
 export const useSpacesStore = defineStore('spaces', () => {
   const items = ref<Space[]>([])
@@ -55,12 +53,7 @@ export const useSpacesStore = defineStore('spaces', () => {
     error.value = null
     errorCode.value = null
     try {
-      const { data } = await http.get(`${API_BASE}/project/${pid}`)
-      // Support both legacy array response and new paginated shape { items, total, types, typeCounts }
-      const payload = data || []
-      const list = Array.isArray(payload)
-        ? payload
-        : (Array.isArray((payload as any).items) ? (payload as any).items : [])
+      const list = await spacesRepository.listByProject(pid)
       items.value = list.map((d: any) => ({ ...d, id: d._id }))
     } catch (e: any) {
       if (e?.response?.status === 403 && (e?.response?.data?.code === 'FEATURE_NOT_IN_PLAN')) {
@@ -88,7 +81,8 @@ export const useSpacesStore = defineStore('spaces', () => {
     loading.value = true
     error.value = null
     try {
-      const { data } = await http.get(`${API_BASE}/${id}`)
+      const data = await spacesRepository.get(id)
+      if (!data) throw new Error('Space not found')
       const sp = { ...data, id: data._id }
       const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
       if (idx !== -1) items.value.splice(idx, 1, sp)
@@ -123,7 +117,7 @@ export const useSpacesStore = defineStore('spaces', () => {
         payload.project = localStorage.getItem('selectedProjectId') || ''
       }
     }
-    const { data } = await http.post(`${API_BASE}`, payload)
+    const data = await spacesRepository.create(payload)
     const saved = { ...data, id: data._id }
     items.value.push(saved)
     return saved
@@ -139,14 +133,14 @@ export const useSpacesStore = defineStore('spaces', () => {
     if (payload.project && typeof payload.project === 'object') {
       payload.project = payload.project._id || payload.project.id || payload.projectId || ''
     }
-    const { data } = await http.patch(`${API_BASE}/${id}`, payload)
+    const { data } = await spacesRepository.update(id, payload)
     const idx = items.value.findIndex(s => (s.id || (s as any)._id) === id)
     if (idx !== -1) items.value[idx] = { ...data, id: data._id }
     return items.value[idx]
   }
 
   async function remove(id: string) {
-    await http.delete(`${API_BASE}/${id}`)
+    await spacesRepository.remove(String(id))
     items.value = items.value.filter(s => (s.id || (s as any)._id) !== id)
   }
 

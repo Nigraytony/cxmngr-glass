@@ -26,7 +26,7 @@ export interface MergeResult {
 }
 
 // Bookkeeping, and media that is saved through its own endpoints.
-const SKIP = new Set(['_id', 'id', '__v', 'projectId', 'createdAt', 'updatedAt', 'createdBy', 'logs', 'photos', 'attachments'])
+const SKIP = new Set(['_id', 'id', '__v', 'projectId', 'project', 'parentChain', 'subSpaces', 'hiddenContent', 'createdAt', 'updatedAt', 'createdBy', 'logs', 'photos', 'attachments'])
 const isSkipped = (key: string) => SKIP.has(key) || /Count$/.test(key)
 
 const isObject = (v: any) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -63,6 +63,12 @@ export function fingerprint(v: any): string {
 const TEXT_FIELDS = ['title', 'question_text', 'name', 'step']
 const textOf = (item: any) => TEXT_FIELDS.map((f) => String(item?.[f] ?? '').trim()).join('|')
 
+function withoutId(item: any): any {
+  if (!isObject(item) || !('_id' in item)) return item
+  const { _id, ...rest } = item
+  return rest
+}
+
 type Matcher = { kind: 'key'; field: string } | { kind: 'position' } | null
 
 /** How items of the three lists can be matched up safely, or null if they can't. */
@@ -90,7 +96,7 @@ function matcherFor(base: any[], mine: any[], theirs: any[]): Matcher {
 
 const LABELS: Record<string, string> = {
   functionalTests: 'Functional tests', fptSignatures: 'Test signatures', question_text: 'Question', cx_answer: 'Cx answer',
-  descriptionHtml: 'Description', spaceId: 'Space', systemId: 'System', activityId: 'Activity', assignedTo: 'Assigned to',
+  descriptionHtml: 'Description', wbs: 'WBS', metaData: 'Metadata', spaceId: 'Space', systemId: 'System', activityId: 'Activity', assignedTo: 'Assigned to',
   rows: 'Steps', pass: 'Result', oprItemIds: 'OPR items',
 }
 
@@ -103,6 +109,11 @@ function labelOf(field: string): string {
 function itemLabel(item: any, i: number): string {
   const text = TEXT_FIELDS.map((f) => item?.[f]).find((v) => !isEmpty(v)) || item?.key || item?.tag
   return text ? String(text).slice(0, 120) : `Item ${i + 1}`
+}
+
+/** Whether someone changed the record since `base` was read. */
+export function changedSince(base: any, theirs: any): boolean {
+  return Object.keys(base || {}).some((key) => !isSkipped(key) && !same(base[key], theirs?.[key]))
 }
 
 // ---- merge ---------------------------------------------------------------
@@ -129,8 +140,16 @@ export function mergeRecord(base: any, mine: any, theirs: any, choices: Record<s
     const match = matcherFor(b, m, t)
     if (!match) return decide(m, t, path, label)
 
+    // Saving a list gives its rows new database ids, which is no change to anyone.
+    const mergeItem = (x: any, y: any, z: any, p: string[], l: string[]) => {
+      if (match.kind === 'key' && match.field === '_id') return merge(x, y, z, p, l)
+      const kept = merge(withoutId(x), withoutId(y), withoutId(z), p, l)
+      const _id = z?._id ?? y?._id
+      return isObject(kept) && _id !== undefined ? { ...kept, _id } : kept
+    }
+
     if (match.kind === 'position') {
-      const out = b.map((x, i) => merge(x, m[i], t[i], [...path, String(i)], [...label, itemLabel(t[i], i)]))
+      const out = b.map((x, i) => mergeItem(x, m[i], t[i], [...path, String(i)], [...label, itemLabel(t[i], i)]))
       const added = [...t.slice(b.length), ...m.slice(b.length).filter((x) => !t.slice(b.length).some((y) => same(x, y)))]
       return [...out, ...added].map((x, i) => (typeof x?.number === 'number' && i >= b.length ? { ...x, number: i + 1 } : x))
     }
@@ -140,7 +159,7 @@ export function mergeRecord(base: any, mine: any, theirs: any, choices: Record<s
     const out: any[] = []
     ids.forEach((id, i) => {
       const [x, y, z] = [find(b, id), find(m, id), find(t, id)]
-      const kept = merge(x, y, z, [...path, id], [...label, itemLabel(y || z, i)])
+      const kept = mergeItem(x, y, z, [...path, id], [...label, itemLabel(y || z, i)])
       if (kept !== undefined) out.push(kept)
     })
     return out

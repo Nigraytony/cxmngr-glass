@@ -38,17 +38,19 @@ async function resolveClientId(Model, req) {
  * Apply client-id resolution to a create flow. Call BEFORE any side effects
  * (counters, etc.) so an idempotent replay doesn't consume them.
  *
+ * `projectField` names the model's project field where it isn't `projectId`.
+ *
  * @returns {Promise<{ok: true, id: string|null} | {handled: true, status: number, body: object}>}
  *   - { ok: true, id }                 proceed; set the new doc's _id = id (id may be null)
  *   - { handled: true, status, body }   send res.status(status).send(body) and stop
  */
-async function applyClientId(Model, req, projectId) {
+async function applyClientId(Model, req, projectId, { projectField = 'projectId' } = {}) {
   const r = await resolveClientId(Model, req)
   if (r.error) {
     return { handled: true, status: 400, body: { error: 'Invalid _id', code: r.error } }
   }
   if (r.existing) {
-    const sameProject = String(r.existing.projectId) === String(projectId)
+    const sameProject = String(r.existing[projectField]) === String(projectId)
     if (sameProject) {
       // Idempotent replay — the create already landed; return what we have.
       return { handled: true, status: 200, body: r.existing }

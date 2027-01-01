@@ -19,6 +19,7 @@ import { useProjectStore } from './project'
 import { useUiStore } from './ui'
 import {
   checkoutProject,
+  completeCheckout,
   checkInProject,
   discardCheckout,
   getCheckoutMeta,
@@ -39,7 +40,9 @@ export interface StuckChange {
   name: string
 }
 
-const TABLES = { activity: 'activities', issue: 'issues', equipment: 'equipment', action: 'actions' } as const
+const TABLES = {
+  activity: 'activities', issue: 'issues', equipment: 'equipment', action: 'actions', space: 'spaces', system: 'systems', task: 'tasks',
+} as const
 
 async function recordName(entity: EntityType, id: string, op?: OutboxOp): Promise<string> {
   const local = await db[TABLES[entity]].get(id)
@@ -63,6 +66,7 @@ export const useOfflineStore = defineStore('offline', () => {
   const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
   const checkedOutProjectId = ref<string | null>(null)
   const checkedOutAt = ref<number | null>(null)
+  const saved = ref<Record<string, number>>({}) // what the checkout saved, by kind
   const pendingCount = ref(0)
   const syncing = ref(false)
   // Left over from the last check-in, for the review screen.
@@ -98,7 +102,9 @@ export const useOfflineStore = defineStore('offline', () => {
   function handleOffline() { setOnline(false) }
   onOnlineChange((value) => {
     isOnline.value = value
-    if (value && isCheckedOut.value) ensureOnlineSession().catch(() => { /* sign-in is asked for when needed */ })
+    if (value && isCheckedOut.value) {
+      ensureOnlineSession().catch(() => { /* sign-in is asked for when needed */ }).then(finishOldCheckout)
+    }
   })
 
   // The browser only reports whether there is a network, not whether the server
@@ -132,12 +138,20 @@ export const useOfflineStore = defineStore('offline', () => {
     listening = false
   }
 
+  // A checkout made by an older app version lacks the kinds of records added since.
+  async function finishOldCheckout() {
+    try {
+      if (isOnline.value && await completeCheckout()) await refresh()
+    } catch (_) { /* tried again next time we're online */ }
+  }
+
   // Re-read checkout meta + pending count from IndexedDB, keeping the routing
   // gate in sync so repositories pick the right backend.
   async function refresh() {
     const meta = await getCheckoutMeta()
     checkedOutProjectId.value = meta?.projectId ?? null
     checkedOutAt.value = meta?.checkedOutAt ?? null
+    saved.value = meta?.saved ?? {}
     setCheckedOutProject(checkedOutProjectId.value)
     await refreshPending()
   }
@@ -165,6 +179,7 @@ export const useOfflineStore = defineStore('offline', () => {
       .subscribe({ next: () => { refreshPending().catch(() => { /* next change retries */ }) } })
     // Checkouts made before the app could be reopened offline, and profile edits.
     if (isOnline.value) await rememberSession()
+    await finishOldCheckout()
   }
 
   // Leave what is needed to reopen this project without a network.
@@ -251,6 +266,7 @@ export const useOfflineStore = defineStore('offline', () => {
     isOnline,
     checkedOutProjectId,
     checkedOutAt,
+    saved,
     pendingCount,
     syncing,
     stuck,

@@ -27,8 +27,8 @@ is the expensive, reusable part. We build the data layer once and package it thr
 
 - Multi-user concurrent offline editing / real-time merge. Checkout takes an **advisory lock**;
   the offline device is the only writer.
-- Offline support for Templates, OPR Workshop, Documents (Azure Blob), Spaces, Systems, Tasks,
-  billing, final report. These come in later phases.
+- Offline support for OPR Workshop, Documents (Azure Blob), billing, final report. (Spaces, systems and
+  tasks can be edited offline, and templates read, since January 2027; see `src/data/README.md`.)
 - Offline **project creation**. Phase 1 checks out an existing project; you cannot create a brand
   new project offline.
 - Capacitor/mobile packaging. Phase 1 ships Electron only; mobile is a later phase reusing this core.

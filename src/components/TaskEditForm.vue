@@ -331,6 +331,9 @@
 <script setup>
 import { ref, onMounted, watch, computed } from 'vue'
 import { http } from '../utils/http'
+import { useLocal } from '../data/offlineGate'
+import { tasksRepository } from '../data/tasksRepository'
+import { activitiesRepository } from '../data/activitiesRepository'
 import { useProjectStore } from '../stores/project'
 import { useUiStore } from '../stores/ui'
 
@@ -440,7 +443,7 @@ async function loadActivities() {
   const pid = String(props.projectId || projectStore.currentProjectId || '')
   if (!pid) { activitiesCache.value = []; return }
   try {
-    const { data } = await http.get('/api/activities', { params: { projectId: pid, light: true } })
+    const data = await activitiesRepository.list({ projectId: pid, light: true })
     activitiesCache.value = Array.isArray(data) ? data : []
   } catch (e) {
     activitiesCache.value = []
@@ -480,7 +483,7 @@ async function createAndLinkActivity() {
   if (!pid || !name) return
   try {
     const now = new Date().toISOString()
-    const { data } = await http.post('/api/activities', { name, projectId: pid, type: 'Other', startDate: now, endDate: now })
+    const data = await activitiesRepository.create({ name, projectId: pid, type: 'Other', startDate: now, endDate: now })
     const created = data || null
     if (created && (created._id || created.id)) {
       activitiesCache.value = [created, ...(activitiesCache.value || [])]
@@ -560,7 +563,17 @@ function onCostInput(e) {
   task.value.cost = Number.isFinite(val) ? val : task.value.cost
 }
 
+// Offline, people can be picked from the project team.
+function teamMembers() {
+  return ((projectStore.currentProject || {}).team || []).filter((m) => m && m._id)
+    .map((m) => ({ _id: String(m._id), name: [m.firstName, m.lastName].filter(Boolean).join(' '), email: m.email || '' }))
+}
+
 async function searchAssignees(q) {
+  if (useLocal()) {
+    assigneeResults.value = teamMembers().filter((m) => `${m.name} ${m.email}`.toLowerCase().includes(q.toLowerCase())).slice(0, 10)
+    return
+  }
   try {
     const params = { q, limit: 10 }
     const { data } = await http.get('/api/admin/users', { params })
@@ -624,8 +637,7 @@ async function load() {
   onActivityInput()
   if (!props.id || props.id === 'new') return
   try {
-    const resp = await http.get(`/api/tasks/${props.id}`)
-    Object.assign(task.value, resp.data)
+    Object.assign(task.value, await tasksRepository.get(props.id))
     task.value.expenses = normalizeExpenses(task.value.expenses)
     if (typeof task.value.autoCost !== 'boolean') task.value.autoCost = true
     // populate local datetime-local inputs from stored values
@@ -639,7 +651,7 @@ async function load() {
         if (hit && hit.name) activityQuery.value = String(hit.name)
         else {
           // best-effort fetch single activity if not in list (e.g., different project)
-          const { data: one } = await http.get(`/api/activities/${encodeURIComponent(aid)}`, { params: { light: true } })
+          const one = await activitiesRepository.get(aid, { light: true })
           if (one && one.name) activityQuery.value = String(one.name)
         }
       }
@@ -647,7 +659,9 @@ async function load() {
     // populate assigneeQuery if assignee id present
     try {
       if (task.value && task.value.assignee) {
-        const { data: u } = await http.get(`/api/admin/users/${encodeURIComponent(task.value.assignee)}`)
+        const u = useLocal()
+          ? teamMembers().find((m) => m._id === String(task.value.assignee))
+          : (await http.get(`/api/admin/users/${encodeURIComponent(task.value.assignee)}`)).data
         assigneeQuery.value = (u && (u.name || u.email)) ? (u.name || u.email) : String(task.value.assignee)
       }
     } catch (e) { /* ignore */ }
@@ -677,8 +691,7 @@ async function save() {
         const autoVal = autoCostNumber.value
         task.value.cost = Number.isFinite(autoVal) ? autoVal : task.value.cost
       }
-      const resp = await http.post('/api/tasks', task.value)
-      emit('saved', resp.data)
+      emit('saved', await tasksRepository.create(task.value))
       try { ui.showSuccess('Task created') } catch (e) { /* ignore */ }
     } else {
       if (task.value && task.value.assignee === '') task.value.assignee = null
@@ -686,8 +699,7 @@ async function save() {
         const autoVal = autoCostNumber.value
         task.value.cost = Number.isFinite(autoVal) ? autoVal : task.value.cost
       }
-      const resp = await http.patch(`/api/tasks/${props.id}`, task.value)
-      emit('saved', resp.data)
+      emit('saved', (await tasksRepository.update(props.id, task.value)).data)
       try { ui.showSuccess('Task saved') } catch (e) { /* ignore */ }
     }
   } catch (e) {

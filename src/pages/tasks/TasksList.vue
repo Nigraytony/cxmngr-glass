@@ -606,8 +606,14 @@
       </div>
     </div>
 
+    <p
+      v-if="projectId && showAnalytics && offline.isCheckedOut && !offline.isOnline"
+      class="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/70"
+    >
+      Task charts aren't available offline.
+    </p>
     <TasksListCharts
-      v-if="projectId && showAnalytics"
+      v-else-if="projectId && showAnalytics"
       :analytics="tasksAnalytics"
       :loading="tasksAnalyticsLoading"
       :config="taskAnalyticsConfig"
@@ -2085,6 +2091,10 @@ import BreadCrumbs from '../../components/BreadCrumbs.vue'
 import SearchPill from '../../components/SearchPill.vue'
 import Spinner from '../../components/Spinner.vue'
 import Modal from '../../components/Modal.vue'
+import { useLocal } from '../../data/offlineGate'
+import { useOfflineStore } from '../../stores/offline'
+import { tasksRepository } from '../../data/tasksRepository'
+import { activitiesRepository } from '../../data/activitiesRepository'
 import TaskEditForm from '../../components/TaskEditForm.vue'
 import TasksListCharts from '../../components/charts/TasksListCharts.vue'
   import BulkAutoTagModal from '../../components/BulkAutoTagModal.vue'
@@ -2105,6 +2115,7 @@ import { deliverPdf, reportFileName } from '../../reports/core/deliver'
 import { SANS } from '../../reports/core/tokens'
 
 const projectStore = useProjectStore()
+const offline = useOfflineStore()
 const ui = useUiStore()
 const auth = useAuthStore()
 const activitiesStore = useActivitiesStore()
@@ -3237,7 +3248,7 @@ function persistAnalyticsState() {
 
 async function fetchTasksAnalytics(pid) {
   const projectId = pid || projectStore.currentProjectId
-  if (!projectId) return
+  if (!projectId || useLocal()) return
   tasksAnalyticsLoading.value = true
   try {
     const { data } = await http.get('/api/tasks/analytics', { params: { projectId } })
@@ -3300,7 +3311,7 @@ async function toggleComplete(t, checked) {
 
   try {
     // Update server-side subtree in one request to avoid partial failures.
-    await http.patch(`/api/tasks/subtree/${t._id}`, { projectId: projectStore.currentProjectId, status: checked ? 'Completed' : 'Not Started', percentComplete: checked ? 100 : 0 })
+    await tasksRepository.updateGroup(t._id, { projectId: projectStore.currentProjectId, status: checked ? 'Completed' : 'Not Started', percentComplete: checked ? 100 : 0 })
     notifyTasksUpdated()
   } catch (err) {
     const status = err?.response?.status
@@ -3311,7 +3322,7 @@ async function toggleComplete(t, checked) {
       try {
         const patches = toUpdate.map(item => {
           if (!item || !item._id) return Promise.resolve({ ok: true })
-          return http.patch(`/api/tasks/${item._id}`, { projectId: projectStore.currentProjectId, status: item.status, percentComplete: item.percentComplete })
+          return tasksRepository.update(item._id, { projectId: projectStore.currentProjectId, status: item.status, percentComplete: item.percentComplete })
             .then(() => ({ ok: true }))
             .catch(e => ({ ok: false, id: item._id, err: e }))
         })
@@ -3485,7 +3496,7 @@ const autoTagTaskItems = computed(() => {
 })
 
 async function applyTaskTags(id, tags) {
-  await http.patch(`/api/tasks/${id}`, { tags })
+  await tasksRepository.update(id, { tags })
   const idx = (tasks.value || []).findIndex(x => String(x?._id || x?.id || '') === String(id))
   if (idx >= 0) {
     const current = tasks.value[idx] || {}
@@ -4083,12 +4094,12 @@ async function onDrop(e, idx) {
   // Simpler approach: send PATCH for every task whose _id is in updates map by matching start of old prefix
   const patchPromises = []
   // we need original list snapshot to know old wbs values
-  const snapshot = await http.get('/api/tasks', { params: { projectId: projectStore.currentProjectId, limit: 1000 } }).then(r => r.data.tasks || []).catch(() => tasks.value)
+  const snapshot = await tasksRepository.list({ projectId: projectStore.currentProjectId, limit: 1000 }).catch(() => tasks.value)
   for (const s of snapshot) {
     const old = s.wbs || ''
     if (updates[old]) {
       const newW = updates[old]
-      patchPromises.push(http.patch(`/api/tasks/${s._id}`, { wbs: newW }).catch(() => {}))
+      patchPromises.push(tasksRepository.update(s._id, { wbs: newW }).catch(() => {}))
     }
   }
 
@@ -4264,8 +4275,7 @@ async function fetch() {
   if (!projectStore.currentProjectId) return
   loading.value = true
   try {
-    const resp = await http.get('/api/tasks', { params: { projectId: projectStore.currentProjectId, limit: 200 } })
-    tasks.value = resp.data.tasks || []
+    tasks.value = await tasksRepository.list({ projectId: projectStore.currentProjectId, limit: 200 })
     notifyTasksUpdated()
     try { await activitiesStore.fetchActivities(projectStore.currentProjectId) } catch (e) { /* ignore */ }
     if (showAnalytics.value) fetchTasksAnalytics(projectStore.currentProjectId).catch(() => {})
@@ -4282,17 +4292,17 @@ async function createAndLinkActivityForTask(t) {
   try {
     const now = new Date().toISOString()
     const name = t.name ? String(t.name) : `Task ${t._id}`
-    const created = await http.post('/api/activities', {
+    const created = await activitiesRepository.create({
       projectId: pid,
       name,
       type: 'Other',
       startDate: now,
       endDate: now
-    }).then(r => r.data)
+    })
     const aid = created && (created._id || created.id) ? String(created._id || created.id) : ''
     if (!aid) throw new Error('Activity not created')
 
-    await http.patch(`/api/tasks/${t._id}`, { projectId: pid, activityId: aid })
+    await tasksRepository.update(t._id, { projectId: pid, activityId: aid })
     t.activityId = aid
     // refresh cached activities so name lookup works immediately
     try { await activitiesStore.fetchActivities(pid) } catch (e) { /* ignore */ }
@@ -4353,9 +4363,7 @@ async function doDelete() {
   try {
     // Use server-side subtree delete for consistency and efficiency.
     // Use hard delete so tasks are actually removed from the DB (not just hidden via soft-delete).
-    const resp = await http.delete(`/api/tasks/subtree/${deletingId.value}`, { params: { hard: true } })
-    const data = resp && resp.data ? resp.data : {}
-    const ids = Array.isArray(data.ids) ? data.ids.map(String) : []
+    const ids = await tasksRepository.removeGroup(deletingId.value)
 
     if (ids.length > 0) {
       const idSet = new Set(ids)

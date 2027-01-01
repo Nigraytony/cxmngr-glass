@@ -19,7 +19,25 @@
           class="flex-1 p-6 min-w-0"
           :class="isAgentRoute ? 'overflow-hidden flex flex-col min-h-0' : 'overflow-y-auto'"
         >
-          <template v-if="isAgentRoute">
+          <div
+            v-if="offlineBanner"
+            class="mb-4 rounded-lg border border-amber-400/40 bg-amber-500/20 px-4 py-2 text-sm text-amber-100"
+            role="status"
+          >
+            {{ offlineBanner }}
+          </div>
+          <div
+            v-if="pageUnavailable"
+            class="mx-auto mt-16 max-w-md rounded-2xl border border-white/10 bg-white/5 p-8 text-center"
+          >
+            <h1 class="text-lg font-semibold">
+              Not available offline
+            </h1>
+            <p class="mt-2 text-sm text-white/70">
+              This page needs a connection. Equipment, systems, spaces, activities, issues, tasks and templates are saved on this device.
+            </p>
+          </div>
+          <template v-else-if="isAgentRoute">
             <div class="flex-1 min-h-0">
               <Suspense>
                 <template #default>
@@ -61,10 +79,12 @@ import Spinner from '../components/Spinner.vue'
 import AppFooter from '../components/AppFooter.vue'
 import { useUiStore } from '../stores/ui'
 import { useAuthStore } from '../stores/auth'
-import { computed, watch, onBeforeUnmount, onMounted } from 'vue'
+import { computed, ref, watch, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '../stores/project'
 import { useOprStore } from '../stores/opr'
+import { useOfflineStore } from '../stores/offline'
+import { isOnlineOnlyPage, isReadOnlyOffline } from '../utils/offlinePages'
 
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -73,6 +93,23 @@ const opr = useOprStore()
 const router = useRouter()
 const route = useRoute()
 const isAgentRoute = computed(() => route.name === 'agent')
+
+// Without a connection, say what is missing instead of showing an empty page.
+// A page that was already open stays, so nothing typed on it is lost.
+const offline = useOfflineStore()
+const workingOffline = computed(() => offline.isCheckedOut && !offline.isOnline)
+const openedOnline = ref(true)
+watch([() => route.name, () => offline.isOnline], ([name, online], [prevName]) => {
+  if (online) openedOnline.value = true
+  else if (name !== prevName) openedOnline.value = false
+}, { immediate: true })
+const pageUnavailable = computed(() => workingOffline.value && isOnlineOnlyPage(route.name) && !openedOnline.value)
+const offlineBanner = computed(() => {
+  if (!workingOffline.value || pageUnavailable.value) return ''
+  if (isOnlineOnlyPage(route.name)) return 'You are offline. This page needs a connection to load or save anything.'
+  if (isReadOnlyOffline(route.name)) return 'You are offline. Templates can be viewed and used to create equipment, but not changed.'
+  return ''
+})
 
 // Default sidebar state in ui.js is `true`, which lands mobile users on a
 // full-screen sidebar covering the page they came to see. On <md viewports

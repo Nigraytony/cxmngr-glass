@@ -1123,8 +1123,8 @@ async function load() {
   // Try to have items loaded; prefer project scope if we know it, otherwise fetch single
   try {
     if (!id.value || id.value === 'new') return
-    const found = spaces.items.find(s => String(s.id || (s as any)._id) === id.value)
-    if (!found) await spaces.fetchOne(id.value)
+    // The project list leaves out the attributes; saving without them would clear them.
+    if (!await spaces.fetchOne(id.value)) { ui.showError(spaces.error || 'Failed to load space'); return }
     const s = spaces.items.find(sp => String(sp.id || (sp as any)._id) === id.value)
     if (s) {
       initAzureBadgeCountsFromSpace(s)

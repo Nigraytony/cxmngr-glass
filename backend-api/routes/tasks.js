@@ -18,6 +18,7 @@ const sanitizeHtml = require('sanitize-html');
 const { buildSafeRegex } = require('../utils/search')
 const { joinNotes, withoutDescription } = require('../utils/taskNotes')
 const { readExpectedVersion, applyOptimisticUpdate, sendConflict } = require('../utils/optimisticLock')
+const { applyClientId } = require('../utils/clientId')
 const { logCreated, logUpdated, logDeleted, logMany, readLogs } = require('../utils/recordLog')
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -765,6 +766,11 @@ router.post('/', auth, requireFeature('tasks'), async (req, res) => {
     await runMiddleware(req, res, requirePermission('tasks.create', { projectParam: 'projectId' }));
     await runMiddleware(req, res, requireActiveProject);
 
+    // A record made offline brings its own id, and may be sent more than once.
+    const cid = await applyClientId(Task, req, projectId)
+    if (cid.handled) return res.status(cid.status).send(cid.body)
+    if (!cid.id) delete payload._id
+
     const task = new Task(payload);
     await task.save();
 
@@ -929,7 +935,7 @@ router.post('/import-template', auth, requireFeature('tasks'), async (req, res) 
 	      ];
 	    }
 
-	    const tasks = await Task.find(filter).sort({ start: -1 }).skip(skip).limit(limit).lean();
+	    const tasks = await Task.find(filter).sort({ start: -1, _id: 1 }).skip(skip).limit(limit).lean();
 	    const total = await Task.countDocuments(filter);
 	    res.status(200).send({ tasks, total, skip, limit });
 	  } catch (error) {

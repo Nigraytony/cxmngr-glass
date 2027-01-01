@@ -169,12 +169,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Modal from './Modal.vue'
 import { useOfflineStore } from '../stores/offline'
 import { useSpacesStore } from '../stores/spaces'
 import { useUiStore } from '../stores/ui'
-import type { OutboxOp } from '../data/db'
+import { useProjectStore } from '../stores/project'
+import { db, type OutboxOp } from '../data/db'
 import type { Choice, Pick } from '../data/merge'
 import { describeValue } from '../utils/describeValue'
 
@@ -183,10 +184,11 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'done
 
 const store = useOfflineStore()
 const spaces = useSpacesStore()
+const projectStore = useProjectStore()
 const ui = useUiStore()
 const saving = ref(false)
 
-const ENTITY = { activity: 'Activity', issue: 'Issue', equipment: 'Equipment', action: 'Action' }
+const ENTITY = { activity: 'Activity', issue: 'Issue', equipment: 'Equipment', action: 'Action', space: 'Space', system: 'System', task: 'Task' }
 const SIDES: Array<{ pick: Pick; label: string }> = [{ pick: 'mine', label: 'Yours' }, { pick: 'theirs', label: 'On the server' }]
 const RETRY = [{ value: 'retry', label: 'Try again' }, { value: 'drop', label: 'Discard my change' }]
 
@@ -220,12 +222,20 @@ function optionClass(picked: boolean) {
   return ['block cursor-pointer rounded-lg border p-3', picked ? 'border-emerald-400/60 bg-emerald-500/15' : 'border-white/10 bg-black/20 hover:bg-white/5']
 }
 
+// Links are stored as ids; show the names of the records.
+const LINKS = new Set(['spaceId', 'parentSpace', 'systemId', 'parentSystem', 'activityId', 'assignee'])
+const names = ref(new Map<string, string>())
+onMounted(async () => {
+  const rows = (await Promise.all([db.spaces.toArray(), db.systems.toArray(), db.activities.toArray()])).flat()
+  const team: any[] = (projectStore.currentProject as any)?.team || []
+  names.value = new Map([
+    ...[...rows, ...spaces.items].map((r: any) => [String(r._id || r.id), r.title || r.name || r.tag] as [string, string]),
+    ...team.map((m) => [String(m._id || m.id), [m.firstName, m.lastName].filter(Boolean).join(' ') || m.email] as [string, string]),
+  ])
+})
+
 function show(value: unknown, path: string): string {
-  if (path === 'spaceId' && value) {
-    const space: any = (spaces.items || []).find((s: any) => String(s.id || s._id) === String(value))
-    if (space) return space.title || space.tag
-  }
-  return describeValue(value)
+  return (LINKS.has(path) && value && names.value.get(String(value))) || describeValue(value)
 }
 
 async function finish() {

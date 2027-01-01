@@ -987,6 +987,7 @@ import SearchPill from '../../components/SearchPill.vue'
 import Spinner from '../../components/Spinner.vue'
 import Modal from '../../components/Modal.vue'
 import http from '../../utils/http'
+import { templatesRepository } from '../../data/templatesRepository'
 import { getApiBase } from '../../utils/api'
 import { useProjectStore } from '../../stores/project'
 import { useSpacesStore } from '../../stores/spaces'
@@ -1029,7 +1030,7 @@ async function fetchAllFilteredTemplates(): Promise<any[]> {
   const perPage = 200
   try {
     for (let p = 1; p <= 25; p++) {
-      const { data } = await http.get('/api/templates', { params: { ...baseParams, page: p, perPage } })
+      const data = await templatesRepository.page({ ...baseParams, page: p, perPage })
       const items = Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : [])
       out.push(...items)
       const total = Number(data?.total ?? 0)
@@ -1579,8 +1580,7 @@ async function fetchTemplatesPage(projectId?: string) {
     if (systemFilter.value) params.system = systemFilter.value
     if (statusFilter.value) params.status = statusFilter.value
     if (sortKey.value) { params.sortBy = sortKey.value; params.sortDir = sortDir.value === 1 ? 'asc' : 'desc' }
-    const res = await http.get('/api/templates', { params })
-    const data = res && res.data ? res.data : {}
+    const data = (await templatesRepository.page(params)) || {}
     const normalize = (t: any) => ({ ...(t || {}), id: t?._id || t?.id })
     if (Array.isArray(data.items)) serverTemplates.value = data.items.map(normalize)
     else if (Array.isArray(data)) serverTemplates.value = data.map(normalize)

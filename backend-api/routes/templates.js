@@ -647,7 +647,9 @@ router.get('/export', auth, requireFeature('templates'), requirePermission('temp
 router.get('/project/:projectId', auth, requireObjectIdParam('projectId'), requirePermission('templates.read', { projectParam: 'projectId' }), requireFeature('templates'), async (req, res) => {
   try {
     const projectId = req.params.projectId
-    const list = await Template.find({ projectId }).select(LIGHT_FIELDS).lean();
+    // The offline copy needs the checklists and components to make equipment from.
+    const includeDetails = String(req.query.includeDetails || '') === '1'
+    const list = await Template.find({ projectId }).select(includeDetails ? '-logs -photos' : LIGHT_FIELDS).lean();
 
     const templateIds = list.map(t => t && t._id).filter(Boolean)
     let instancesById = new Map()

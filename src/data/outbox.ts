@@ -67,7 +67,8 @@ export const outbox = {
       return null
     }
     for (const u of updates) await db.outbox.delete(u.id!)
-    return this.enqueue(w)
+    // Compare the delete with the record as it was before any edit made here.
+    return this.enqueue(updates[0]?.base ? { ...w, base: updates[0].base } : w)
   },
 
   // All queued ops in replay (insertion) order.
