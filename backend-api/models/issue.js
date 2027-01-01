@@ -76,7 +76,7 @@ const issueSchema = new mongoose.Schema({
   photoMeta: { type: mongoose.Schema.Types.Mixed, default: {} },
   // Free-form tags for filtering/grouping
   labels: { type: [String], default: [] },
-  // OPR Items linked for traceability (OPR Workshop add-on)
+  // OPR Items linked for traceability
   oprItemIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'OprItem' }],
   assetId: { type: mongoose.Schema.Types.ObjectId, ref: 'Asset', required: false }, // Reference to an asset if applicable
   activityId: { type: mongoose.Schema.Types.ObjectId, ref: 'Activity', required: false }, // Reference to an activity if applicable

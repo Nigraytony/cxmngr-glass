@@ -309,8 +309,11 @@ async function computeResults({ orgId, projectId, questionId }) {
   return results.map((r, idx) => ({ ...r, rank: idx + 1 }))
 }
 
-// Base middleware: auth + kill switch + subscription active + project access + add-on gate
-router.use(auth, requireNotDisabled('opr'), requireActiveProject, requireOprProjectAccess, requireOprEnabled)
+// Base middleware: auth + kill switch + subscription active + project access.
+// A project's own OPR list, and linking it across the app (/link/*), come with
+// every plan. Only the Workshop (live Q&A, voting, attendees) is a paid add-on.
+router.use(auth, requireNotDisabled('opr'), requireActiveProject, requireOprProjectAccess)
+router.use('/workshop', requireOprEnabled)
 
 function workshopToApi(doc) {
   if (!doc) return null
@@ -564,7 +567,7 @@ router.post('/workshop/attendees/:userId/deny', requireObjectIdParam('userId'), 
 
 // Linking support: allow project members to browse OPR categories/items for cross-feature linking
 // (e.g. equipment checklists) without requiring workshop check-in/admission.
-// These endpoints are still protected by: auth + active subscription + project access + add-on enabled.
+// These endpoints are still protected by: auth + active subscription + project access.
 router.get('/link/categories', async (req, res) => {
   try {
     const orgId = req.oprOrgId
@@ -655,7 +658,7 @@ router.get('/link/items', async (req, res) => {
 })
 
 // Admin-only: import/create OPR items without workshop admission.
-// Still protected by auth + active subscription + project access + add-on enabled.
+// Still protected by auth + active subscription + project access.
 router.post('/link/items', requireOprAdmin, async (req, res) => {
   try {
     const orgId = req.oprOrgId
@@ -1045,8 +1048,9 @@ router.get('/link/coverage', async (req, res) => {
   }
 })
 
-// Require admission (or admin) for the main OPR workshop content (categories, questions, answers, votes, items, results).
-router.use(requireWorkshopAdmitted)
+// Everything below is the Workshop: it takes the add-on, and admission (or admin), for its
+// categories, questions, answers, votes, items and results.
+router.use(requireOprEnabled, requireWorkshopAdmitted)
 
 // Stable ordering: sortOrder then name
 router.get('/categories', async (req, res) => {
