@@ -10,15 +10,15 @@
       <div class="flex items-center gap-2">
         <label
           :for="inputId"
-          class="px-3 py-2 rounded-md bg-white/20 border border-white/30 hover:bg-white/30 cursor-pointer select-none"
-          :class="(uploadingNow || disabled) ? 'opacity-60 cursor-not-allowed' : ''"
+          class="rounded-md bg-white/20 border border-white/30 hover:bg-white/30 cursor-pointer select-none"
+          :class="[buttonSize, (uploadingNow || disabled) ? 'opacity-60 cursor-not-allowed' : '']"
         >{{ buttonLabel }}</label>
 
         <button
           v-if="enableCapture"
           type="button"
-          class="px-3 py-2 rounded-md bg-white/10 border border-white/20 hover:bg-white/15 select-none"
-          :class="(uploadingNow || disabled || remainingCount <= 0) ? 'opacity-60 cursor-not-allowed' : ''"
+          class="rounded-md bg-white/10 border border-white/20 hover:bg-white/15 select-none"
+          :class="[buttonSize, (uploadingNow || disabled || remainingCount <= 0) ? 'opacity-60 cursor-not-allowed' : '']"
           :disabled="uploadingNow || disabled || remainingCount <= 0"
           @click="openCapture"
         >{{ captureLabel }}</button>
@@ -45,7 +45,7 @@
         >
       </div>
       <div
-        v-if="remainingInfo"
+        v-if="remainingInfo && (!compact || remainingCount < 4)"
         class="text-xs text-white/60"
       >
         {{ remainingInfo }}
@@ -102,6 +102,8 @@ const props = defineProps<{
   disabled?: boolean
   compressTargetBytes?: number
   concurrency?: number
+  /** Smaller buttons, and the number left only when it runs out. */
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -112,6 +114,7 @@ const emit = defineEmits<{
 
 const buttonLabel = computed(() => props.buttonLabel ?? 'Upload Photos')
 const captureLabel = computed(() => props.captureLabel ?? 'Take Photo')
+const buttonSize = computed(() => props.compact ? 'px-3 py-1.5 text-sm' : 'px-3 py-2')
 const enableCapture = computed(() => props.enableCapture ?? false)
 const accept = computed(() => props.accept ?? 'image/*')
 const multiple = computed(() => props.multiple ?? true)

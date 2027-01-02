@@ -1,6 +1,40 @@
 <template>
   <div class="space-y-3">
-    <div class="flex items-center justify-between gap-3 flex-wrap">
+    <div
+      v-if="compact"
+      class="flex items-center gap-2 min-h-8"
+    >
+      <h4 class="text-sm font-semibold text-white">
+        Photos
+      </h4>
+      <span class="text-xs text-white/60 tabular-nums">{{ photos.length }} of {{ maxCount }}</span>
+      <button
+        type="button"
+        aria-label="Refresh photos"
+        title="Refresh photos"
+        :disabled="!canUse || loading"
+        class="ml-auto h-8 w-8 grid place-items-center rounded-md text-white/60 hover:text-white hover:bg-white/10 disabled:opacity-40"
+        @click="refresh"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="w-4 h-4"
+        >
+          <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+          <path d="M20 4v6h-6" />
+        </svg>
+      </button>
+    </div>
+    <div
+      v-else
+      class="flex items-center justify-between gap-3 flex-wrap"
+    >
       <div class="min-w-0">
         <div class="text-white/80 font-medium">
           Photos
@@ -56,10 +90,11 @@
       Save this record first to upload photos.
     </div>
 
-    <div v-else-if="canAdd">
+    <div v-else-if="canAdd && !(compact && disabled)">
       <PhotoUploader
-        button-label="Upload Photos"
-        capture-label="Take Photo"
+        :button-label="compact ? 'Add photos' : 'Upload Photos'"
+        :capture-label="compact ? 'Take photo' : 'Take Photo'"
+        :compact="compact"
         :enable-capture="true"
         accept="image/*"
         :multiple="true"
@@ -76,19 +111,19 @@
 
     <div
       v-if="canUse"
-      class="rounded-xl border border-white/10 bg-white/5 backdrop-blur p-2 min-w-0 overflow-x-auto"
+      :class="compact ? 'min-w-0' : 'rounded-xl border border-white/10 bg-white/5 backdrop-blur p-2 min-w-0 overflow-x-auto'"
     >
       <div
-        v-if="loading"
-        class="p-3 text-white/70 text-sm"
+        v-if="loading && !(compact && photos.length)"
+        :class="compact ? emptyClass : 'p-3 text-white/70 text-sm'"
       >
         Loading…
       </div>
       <div
         v-else-if="photos.length === 0"
-        class="p-3 text-white/70 text-sm"
+        :class="compact ? emptyClass : 'p-3 text-white/70 text-sm'"
       >
-        No photos uploaded yet.
+        {{ emptyText }}
       </div>
       <div
         v-else
@@ -147,11 +182,39 @@
             @click="openViewer(idx)"
           >
             <img
+              v-if="thumbUrlFor(p.id) && brokenThumbs[p.id] !== thumbUrlFor(p.id)"
               :src="thumbUrlFor(p.id)"
               :alt="p.originalName"
               class="w-full h-full object-cover"
               loading="lazy"
+              @error="brokenThumbs[p.id] = thumbUrlFor(p.id)"
             >
+            <span
+              v-else
+              class="w-full h-full flex flex-col items-center justify-center gap-1 p-2 text-white/50"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="w-6 h-6 shrink-0"
+                aria-hidden="true"
+              >
+                <rect
+                  x="3"
+                  y="5"
+                  width="18"
+                  height="14"
+                  rx="2"
+                />
+                <path d="M3 16l5-5 4 4 3-3 6 5" />
+              </svg>
+              <span class="w-full truncate text-center text-[11px]">{{ p.originalName }}</span>
+            </span>
             <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
           </button>
         </div>
@@ -245,6 +308,7 @@ import { confirm } from '../../utils/confirm'
 import { useDocumentAccess } from '../../utils/documentAccess'
 import { canChangePhoto, type PhotoAccess } from '../../utils/checklistAccess'
 import { useAuthStore } from '../../stores/auth'
+import { useOfflineStore } from '../../stores/offline'
 import { useLocal, shouldFallBackToLocal, setOnline } from '../../data/offlineGate'
 import { savePhotoOffline, pendingPhotosFor, removePendingPhoto, type LocalPhotoDisplay } from '../../data/offlinePhotos'
 
@@ -258,15 +322,20 @@ const props = defineProps<{
   concurrency?: number
   /** What the person may do with this record's photos without a documents permission. */
   access?: PhotoAccess
+  /** Smaller, without the box around it: for a card in a list. */
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:count', v: number): void
+  /** How many photos the server has, each time they were fetched. */
+  (e: 'saved-count', v: number): void
 }>()
 
 const ui = useUiStore()
 const documents = useDocumentsStore()
 const auth = useAuthStore()
+const offline = useOfflineStore()
 const { canAdd: canAddDocuments, canDelete } = useDocumentAccess()
 // `access` gives nothing on a disabled (closed) record; the API refuses it too.
 const canAdd = computed(() => canAddDocuments.value || Boolean(props.access?.canAdd && !props.disabled))
@@ -282,15 +351,23 @@ const safeProjectId = computed(() => String(props.projectId || '').trim())
 const safeEntityId = computed(() => String(props.entityId || '').trim())
 const canUse = computed(() => Boolean(safeProjectId.value && safeEntityId.value && safeEntityId.value !== 'new'))
 
+const emptyClass = 'rounded-lg border border-dashed border-white/15 px-3 py-6 text-center text-sm text-white/60'
+const emptyText = computed(() => offline.isCheckedOut && !offline.isOnline
+  ? 'No photos added on this device. Photos already online show when you reconnect.'
+  : 'No photos yet.')
+
 const folderId = ref<string>('')
 const loading = ref(false)
 
+const serverFiles = ref<DocFile[]>([])
 const thumbUrls = ref<Record<string, string>>({})
+const brokenThumbs = ref<Record<string, string>>({}) // file id -> the address that failed
 // Photos captured offline (queued in db.photos), shown alongside server photos.
 const localPhotos = ref<LocalPhotoDisplay[]>([])
 async function loadLocal() {
-  try { localPhotos.value = await pendingPhotosFor(props.entityType, safeEntityId.value) }
-  catch (e) { localPhotos.value = [] }
+  const entityId = safeEntityId.value
+  const list = await pendingPhotosFor(props.entityType, entityId).catch(() => [])
+  if (entityId === safeEntityId.value) localPhotos.value = list
 }
 function thumbUrlFor(fileId: string) {
   const local = localPhotos.value.find((p) => p.id === fileId)
@@ -299,8 +376,7 @@ function thumbUrlFor(fileId: string) {
 }
 
 const photos = computed<DocFile[]>(() => {
-  const list = Array.isArray(documents.files) ? documents.files : []
-  const server = list
+  const server = serverFiles.value
     .filter((f: any) => f && f.status !== 'deleted')
     .filter((f: any) => String(f.contentType || '').toLowerCase().startsWith('image/'))
     .slice()
@@ -335,12 +411,13 @@ function findChildFolderId(parentId: string | null, name: string) {
 async function ensureFolder() {
   if (!canUse.value) return ''
   const pid = safeProjectId.value
+  const entityId = safeEntityId.value
 
   await documents.fetchFoldersTree(pid)
   await nextTick()
 
   let parentId: string | null = null
-  const segments = ['Photos', String(props.entityType || '').trim() || 'Items', safeEntityId.value]
+  const segments = ['Photos', String(props.entityType || '').trim() || 'Items', entityId]
   for (const seg of segments) {
     let id = findChildFolderId(parentId, seg)
     // Nothing was ever added here, and this person can't add a folder.
@@ -361,30 +438,37 @@ async function ensureFolder() {
     }
     parentId = id || null
   }
-  folderId.value = parentId || ''
-  return folderId.value
+  // The panel may have moved on to another record meanwhile.
+  if (entityId === safeEntityId.value) folderId.value = parentId || ''
+  return parentId || ''
 }
 
+let loads = 0
 async function refresh() {
   if (!canUse.value) return
+  const load = ++loads
   // Always surface locally-captured (unsynced) photos.
   await loadLocal()
   // Offline session: the docs API + Azure Blob are unreachable; show local only.
-  if (useLocal()) return
+  if (useLocal() || load !== loads) return
   loading.value = true
   try {
     const pid = safeProjectId.value
     const fid = folderId.value || (await ensureFolder())
-    // Without a folder this empties the list, which may hold another record's files.
-    await documents.fetchFiles(pid, fid)
+    const list = await documents.listFiles(pid, fid)
+    if (load !== loads) return
+    serverFiles.value = list
+    emit('saved-count', list.filter((f) => f.status === 'ready' && String(f.contentType || '').toLowerCase().startsWith('image/')).length)
   } catch (e: any) {
     // Network failure while checked out → treat as offline (local already shown).
     if (shouldFallBackToLocal(e)) { setOnline(false); return }
-    ui.showError(e?.response?.data?.error || e?.message || 'Failed to load photos')
+    if (load === loads) ui.showError(e?.response?.data?.error || e?.message || 'Failed to load photos')
   } finally {
-    loading.value = false
+    if (load === loads) loading.value = false
   }
 }
+// Back online, or a check-in has just uploaded what was queued.
+watch([() => offline.isOnline, () => offline.syncing], ([online, syncing]) => { if (online && !syncing) refresh() })
 
 let refreshTimer: any = null
 function scheduleRefresh() {
@@ -398,6 +482,11 @@ function scheduleRefresh() {
 watch([safeProjectId, safeEntityId], () => {
   folderId.value = ''
   thumbUrls.value = {}
+  brokenThumbs.value = {}
+  serverFiles.value = []
+  localPhotos.value = []
+  loads++
+  loading.value = false
   if (canUse.value) refresh()
   else emit('update:count', 0)
 }, { immediate: true })

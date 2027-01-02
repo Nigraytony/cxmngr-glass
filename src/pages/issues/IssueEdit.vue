@@ -551,7 +551,10 @@
                   >
                 </div>
               </div>
-              <div class="rounded-lg bg-white/5 border border-white/10 p-3 space-y-2">
+              <div
+                id="cxa-verification"
+                class="rounded-lg bg-white/5 border border-white/10 p-3 space-y-2"
+              >
                 <div class="text-white/80 text-sm font-medium">
                   CxA verification <span class="text-white/40 text-xs font-normal">· closing an issue requires an outcome; a closing outcome closes it on Save</span>
                 </div>
@@ -2349,14 +2352,14 @@ function applyTabFromRoute() {
   if (tab && tabs.includes(tab)) currentTab.value = tab
 }
 
-async function maybeFocusOpr() {
+async function maybeFocusSection() {
   const focus = String(route.query.focus || '').trim()
-  if (focus !== 'opr') return
-  currentTab.value = 'OPR'
+  if (focus !== 'opr' && focus !== 'verification') return
+  currentTab.value = focus === 'opr' ? 'OPR' : 'Info'
   if (!loaded.value && !isNew.value) return
   await nextTick()
-  const el = document.getElementById('opr-section')
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const el = document.getElementById(focus === 'opr' ? 'opr-section' : 'cxa-verification')
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: focus === 'opr' ? 'start' : 'center' })
 }
 
 watch(
@@ -2367,7 +2370,7 @@ watch(
 
 watch(
   () => [route.query.focus, loaded.value, id.value],
-  () => { void maybeFocusOpr() },
+  () => { void maybeFocusSection() },
   { immediate: true }
 )
 

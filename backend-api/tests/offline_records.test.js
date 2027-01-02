@@ -127,4 +127,25 @@ describe('Offline spaces, systems, tasks and templates', function () {
       for (const [k, v] of before) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
   });
+
+  it('the issue list says how many photos and comments each issue has', async () => {
+    const make = async (title) => String((await call('post', '/api/issues').send({ projectId, title, description: 'd', type: 'Deficiency' })).body._id);
+    const [busy, quiet] = [await make('Busy'), await make('Quiet')];
+    const said = await call('patch', `/api/issues/${busy}`).send({ comments: [{ text: 'one' }, { text: 'two' }] });
+    assert.strictEqual(said.status, 200, JSON.stringify(said.body));
+    let parentId = null;
+    for (const name of ['Photos', 'Issue', busy]) {
+      // eslint-disable-next-line no-await-in-loop
+      parentId = (await call('post', `/api/projects/${projectId}/docs/folders`).send({ parentId, name })).body.folder.id;
+    }
+    const DocFile = mongoose.model('DocFile');
+    const file = (status, contentType = 'image/jpeg') => ({ orgId: projectId, projectId, folderId: parentId, originalName: `${Math.random()}`, blobName: 'b', contentType, sizeBytes: 1, status, createdBy: new mongoose.Types.ObjectId() });
+    await DocFile.create([file('ready'), file('ready'), file('ready'), file('pending'), file('deleted'), file('ready', 'application/pdf')]);
+
+    const { body } = await call('get', `/api/issues?projectId=${projectId}`);
+    const of = (id) => { const i = body.items.find((x) => x._id === id); return [i.docsPhotosCount, i.commentsCount, i.comments]; };
+    assert.deepStrictEqual(of(busy), [3, 2, undefined]);
+    assert.deepStrictEqual(of(quiet), [0, 0, undefined]);
+    assert.strictEqual((await call('get', `/api/issues/${busy}`)).body.docsPhotosCount, 3, 'the issue itself agrees');
+  });
 });

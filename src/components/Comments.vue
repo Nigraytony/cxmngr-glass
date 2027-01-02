@@ -1,8 +1,20 @@
 <template>
-  <div class="space-y-4">
+  <div :class="compact ? 'space-y-3' : 'space-y-4'">
+    <div
+      v-if="compact"
+      class="flex items-center gap-2 min-h-8"
+    >
+      <h4 class="text-sm font-semibold text-white">
+        Comments
+      </h4>
+      <span class="text-xs text-white/60 tabular-nums">{{ list.length }}</span>
+    </div>
     <!-- New comment input -->
     <div>
-      <label class="block text-sm text-white/70 mb-1">Add a comment</label>
+      <label
+        :for="inputId"
+        :class="compact ? 'sr-only' : 'block text-sm text-white/70 mb-1'"
+      >Add a comment</label>
       <div class="flex items-start gap-3">
         <!-- current user avatar preview -->
         <div class="w-9 h-9 rounded-full overflow-hidden bg-white/10 border border-white/10 flex items-center justify-center text-white/80 shrink-0">
@@ -18,14 +30,17 @@
           >{{ initials }}</span>
         </div>
         <textarea
+          :id="inputId"
           v-model="text"
-          rows="3"
-          class="flex-1 rounded-md p-2 bg-white/10 border border-white/20 placeholder-gray-400"
+          :rows="compact ? 2 : 3"
+          class="flex-1 min-w-0 rounded-md p-2 bg-white/10 border border-white/20 placeholder-gray-400"
+          :class="compact ? 'text-sm' : ''"
           :placeholder="placeholder"
         />
         <button
           :disabled="adding || !text.trim()"
-          class="h-10 px-3 py-2 rounded-md bg-white/20 border border-white/30 hover:bg-white/30 disabled:opacity-60 disabled:cursor-not-allowed"
+          class="rounded-md bg-white/20 border border-white/30 hover:bg-white/30 disabled:opacity-60 disabled:cursor-not-allowed"
+          :class="compact ? 'px-3 py-1.5 text-sm' : 'h-10 px-3 py-2'"
           @click="add"
         >
           {{ adding ? 'Adding…' : submitText }}
@@ -35,10 +50,15 @@
 
     <!-- Comments list -->
     <div>
-      <label class="block text-sm text-white/70 mb-1">Existing comments</label>
+      <div
+        v-if="!compact"
+        class="block text-sm text-white/70 mb-1"
+      >
+        Existing comments
+      </div>
       <div
         v-if="!list.length"
-        class="text-white/60"
+        :class="compact ? 'text-sm text-white/60' : 'text-white/60'"
       >
         No comments yet.
       </div>
@@ -49,13 +69,13 @@
         <li
           v-for="(c, i) in list"
           :key="c._tempId || c._id || c.id || i"
-          class="p-3 rounded-md bg-white/5 border border-white/10"
+          :class="compact ? '' : 'p-3 rounded-md bg-white/5 border border-white/10'"
         >
           <div class="flex items-start gap-3">
             <div class="w-9 h-9 rounded-full overflow-hidden bg-white/10 border border-white/10 flex items-center justify-center text-white/80 shrink-0">
               <img
-                v-if="c.avatar"
-                :src="c.avatar"
+                v-if="avatarOf(c)"
+                :src="avatarOf(c)"
                 class="w-full h-full object-cover"
                 alt="avatar"
               >
@@ -65,7 +85,10 @@
               >{{ initialsFromName(c.name) }}</span>
             </div>
             <div class="flex-1 min-w-0">
-              <div class="flex items-center justify-between gap-3">
+              <div
+                class="flex gap-x-3"
+                :class="compact ? 'flex-wrap items-baseline' : 'items-center justify-between'"
+              >
                 <div class="text-sm font-medium text-white truncate">
                   {{ displayName(c) }}
                 </div>
@@ -101,10 +124,10 @@
                 </template>
               </div>
 
-              <div class="mt-2 flex items-center gap-2">
+              <div :class="compact ? 'mt-1 flex items-center gap-3' : 'mt-2 flex items-center gap-2'">
                 <button
                   v-if="allowEdit && canEditComment(c) && editingIndex !== i"
-                  class="px-2 py-1 text-xs rounded-md bg-white/10 border border-white/20 hover:bg-white/15"
+                  :class="linkClass"
                   @click="startEdit(i, c)"
                 >
                   Edit
@@ -112,7 +135,7 @@
                 <button
                   v-if="allowDelete && (canRemoveAny || isOwn(c))"
                   :disabled="deletingIndex === i"
-                  class="px-2 py-1 text-xs rounded-md bg-white/10 border border-white/20 hover:bg-white/15 disabled:opacity-60 disabled:cursor-not-allowed"
+                  :class="linkClass"
                   @click="remove(i, c)"
                 >
                   {{ deletingIndex === i ? 'Removing…' : 'Remove' }}
@@ -143,7 +166,14 @@ const props = defineProps({
   canEdit: { type: Function, default: null },
   // People can always remove their own comments; others' only with edit access.
   canRemoveAny: { type: Boolean, default: true },
+  // For a card in a list: comments first, and lighter controls.
+  compact: { type: Boolean, default: false },
 })
+
+const inputId = `comment-${Math.random().toString(36).slice(2, 8)}`
+const linkClass = computed(() => props.compact
+  ? 'text-xs text-white/60 hover:text-white hover:underline disabled:opacity-60'
+  : 'px-2 py-1 text-xs rounded-md bg-white/10 border border-white/20 hover:bg-white/15 disabled:opacity-60 disabled:cursor-not-allowed')
 
 const emit = defineEmits(['update:modelValue', 'added', 'edited', 'deleted'])
 
@@ -170,7 +200,9 @@ const initials = computed(() => {
   return (auth.user?.email || '?').slice(0,2).toUpperCase()
 })
 
-function formatDateTime(d) { if (!d) return ''; try { return new Date(d).toLocaleString() } catch (e) { return String(d) } }
+function formatDateTime(d) { if (!d) return ''; try { return new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) } catch (e) { return String(d) } }
+// Comments written offline carry no picture yet; your own is known.
+function avatarOf(c) { return c?.avatar || (isOwn(c) ? avatarSrc.value : '') }
 function displayName(c) { return (c && (c.name || '')) || 'Anonymous' }
 function initialsFromName(n) {
   if (!n) return '?'

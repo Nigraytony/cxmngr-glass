@@ -4600,8 +4600,7 @@ async function fetchEntityDocFiles(pid: string, kind: string, entityType: string
       if (!hit) return []
       parentId = String(hit.id)
     }
-    await documentsStore.fetchFiles(pid, String(parentId))
-    const files: any[] = Array.isArray((documentsStore as any).files) ? [...(documentsStore as any).files] : []
+    const files: any[] = await documentsStore.listFiles(pid, String(parentId))
     const out: Array<{ filename: string; url: string; type: string }> = []
     for (const f of files) {
       try {

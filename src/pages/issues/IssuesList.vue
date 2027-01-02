@@ -863,324 +863,78 @@
         </div>
         <!-- Card-based issue list -->
         <div class="flex flex-col gap-4">
-          <div
+          <IssueCard
             v-for="issue in pagedIssues"
+            :id="String(issue.id)"
             :key="issue.id"
-            :class="['rounded-xl bg-white/10 border border-white/10 p-2 flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 shadow-sm transition-opacity', isClosedRow(issue) ? 'opacity-60' : '']"
+            :number="issue.number"
+            :title="issue.title || issue.type || 'Untitled issue'"
+            :type="issue.type"
+            :status="issue.status"
+            :priority="issue.priority"
+            :description="truncate(htmlToText(issue.description), 500)"
+            :recommendation="issue.recommendation"
+            :overdue-days="overdueDaysFor(issue)"
+            :details="cardDetails(issue)"
+            :opr-items="issueOprItems(issue).map((it) => ({ ...it, text: truncate(it.text, 60) }))"
+            :opr-count="Array.isArray(issue.oprItemIds) ? issue.oprItemIds.length : 0"
+            :closed="isClosedRow(issue)"
+            :busy="Boolean(toggling[String(issue.id)])"
+            :selected="isRowSelected(issue)"
+            :expanded="isExpanded(issue)"
+            :photo-count="photoCountOf(issue)"
+            :comment-count="commentCountOf(issue)"
+            @open="rememberNavOrder"
+            @view="openView(issue)"
+            @edit="openEdit(issue)"
+            @delete="onDelete(issue)"
+            @toggle-selected="toggleRowSelected(issue)"
+            @toggle-closed="toggleIssueClosed(issue)"
+            @toggle-expanded="toggleReveal(issue)"
+            @open-opr="(it) => openOprItemFromChip(it as any)"
           >
-            <!-- Left: Main info -->
-            <router-link
-              :to="`/app/issues/${issue.id}`"
-              class="flex-1 ..."
-              tabindex="0"
-              style="text-decoration: none;"
-              @click="rememberNavOrder"
-            >
-              <div class="flex-1 min-w-0 flex flex-col md:flex-row md:items-center gap-1 md:gap-3">
-                <div class="flex flex-col min-w-[60px] items-start">
-                  <div class="text-xs text-white/60">
-                    Issue #
-                  </div>
-                  <div class="text-lg font-bold text-white">
-                    {{ issue.number }}
-                  </div>
-                </div>
-                <div class="flex-1 min-w-0 space-y-1">
-                  <div class="flex flex-wrap items-center gap-2 mb-1">
-                    <span class="text-base font-semibold text-white">{{ issue.title || issue.type }}</span>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2 mb-1">
-                    <span class="text-xs text-white/60">Type:</span>
-                    <span
-                      v-if="issue.type"
-                      class="text-xs px-2 py-0.5 rounded-full bg-white/10 text-white/80"
-                    >{{ issue.type }}</span>
-                    <span
-                      v-else
-                      class="text-xs text-white/40"
-                    >N/A</span>
-                    <span class="text-xs text-white/60 ml-4">Status:</span>
-                    <span
-                      v-if="issue.status"
-                      :class="statusBadgeClass(issue.status) + ' text-xs px-2 py-0.5 rounded-full'"
-                    >{{ issue.status }}</span>
-                    <span
-                      v-else
-                      class="text-xs text-white/40"
-                    >N/A</span>
-                    <span
-                      v-if="overdueDaysFor(issue) > 0"
-                      class="text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-200 border border-red-400/40 font-semibold"
-                    >Overdue {{ overdueDaysFor(issue) }}d</span>
-                    <span class="text-xs text-white/60 ml-4">Priority:</span>
-                    <span
-                      v-if="issue.priority"
-                      :class="priorityClass(issue.priority) + ' text-xs px-2 py-0.5 rounded-full'"
-                    >{{ issue.priority }}</span>
-                    <span
-                      v-else
-                      class="text-xs text-white/40"
-                    >N/A</span>
-                    <span
-                      v-if="issue.foundBy || issue.dateFound"
-                      class="text-xs text-white/60 ml-4"
-                    >
-                      <template v-if="issue.foundBy && issue.dateFound">
-                        Found by <span class="text-white/80">{{ issue.foundBy }}</span> on <span class="text-white/80">{{ formatDate(issue.dateFound) }}</span>
-                      </template>
-                      <template v-else-if="issue.foundBy">
-                        Found by <span class="text-white/80">{{ issue.foundBy }}</span>
-                      </template>
-                      <template v-else-if="issue.dateFound">
-                        Found on <span class="text-white/80">{{ formatDate(issue.dateFound) }}</span>
-                      </template>
-                    </span>
-                  </div>
-                  <div
-                    v-if="Array.isArray(issue.oprItemIds) && issue.oprItemIds.length"
-                    class="flex flex-wrap items-center gap-2 mb-1"
-                  >
-                    <span class="text-xs text-white/60">OPR:</span>
-                    <template v-if="issueOprItems(issue).length">
-                      <button
-                        v-for="it in issueOprItems(issue)"
-                        :key="it.id"
-                        type="button"
-                        class="inline-flex items-center gap-2 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-xs text-white/85 max-w-[18rem] hover:bg-white/15 hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-white/30"
-                        :title="`Open OPR item: #${it.rank} ${it.text}`"
-                        @click.stop.prevent="openOprItemFromChip(it)"
-                      >
-                        <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/20 text-emerald-200 shrink-0">
-                          #{{ it.rank }}
-                        </span>
-                        <span
-                          v-if="it.status === 'archived'"
-                          class="text-[10px] px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-white/60 shrink-0"
-                        >
-                          Archived
-                        </span>
-                        <span class="truncate min-w-0">{{ truncate(it.text, 60) }}</span>
-                      </button>
-                    </template>
-                    <template v-else>
-                      <span class="text-xs px-2 py-0.5 rounded-full bg-white/10 text-white/80">
-                        {{ issue.oprItemIds.length }} linked
-                      </span>
-                    </template>
-                  </div>
-                  <div class="w-full border-t border-dashed border-white/30 my-1" />
-                  <div class="mb-1">
-                    <span class="text-white/70 text-sm">{{ truncate(htmlToText(issue.description), 500) }}<span v-if="htmlToText(issue.description)?.length > 500">...</span></span>
-                  </div>
-                  <div class="flex flex-wrap gap-4 text-xs text-white/60 mt-1">
-                    <span v-if="issue.system"><span class="text-white/80">System:</span> {{ issue.system }}</span>
-                    <span v-if="issue.location"><span class="text-white/80">Location:</span> {{ issue.location }}</span>
-                    <span v-if="issue.responsible_person"><span class="text-white/80">Assigned to:</span> {{ shortResponsible(issue) }}</span>
-                    <span v-if="issue.equipment"><span class="text-white/80">Equipment:</span> {{ issue.equipment }}</span>
-                    <span v-if="issue.recommendation"><span class="text-white/80">Recommendation:</span> {{ issue.recommendation }}</span>
-                    <span v-if="issue.dueDate"><span class="text-white/80">Due date:</span> {{ formatDueDate(issue.dueDate) }}</span>
-                    <span v-if="issue.closedDate"><span class="text-white/80">Closed:</span> {{ formatDate(issue.closedDate) }}</span>
-                  </div>
-                </div>
-              </div>
-            </router-link>
-            <!-- Right: Actions -->
-            <div class="flex flex-col items-end min-w-[120px] justify-end">
-              <div class="flex flex-row items-center gap-1">
-                <input
-                  type="checkbox"
-                  class="w-4 h-4 mr-1 rounded bg-white/10 border-white/20 accent-emerald-500 cursor-pointer"
-                  :checked="isRowSelected(issue)"
-                  :aria-label="`Select issue #${issue.number} for export`"
-                  title="Select for export"
-                  @click.stop="toggleRowSelected(issue)"
-                >
-                <button
-                  class="w-6 h-6 grid place-items-center rounded border p-0"
-                  :class="isExpanded(issue) ? 'bg-sky-500/30 border-sky-400/40 text-sky-100' : 'bg-white/10 hover:bg-white/20 text-white border-white/10'"
-                  :aria-expanded="isExpanded(issue) ? 'true' : 'false'"
-                  aria-label="Toggle photos and comments"
-                  :title="isExpanded(issue) ? 'Hide photos & comments' : 'Show photos & comments'"
-                  @click="toggleReveal(issue)"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    class="w-3 h-3 transition-transform"
-                    :class="isExpanded(issue) ? 'rotate-180' : ''"
-                  >
-                    <path
-                      d="M6 9l6 6 6-6"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
-                </button>
-                <button
-                  class="w-6 h-6 grid place-items-center rounded bg-white/10 hover:bg-white/20 text-white border border-white/10 p-0"
-                  aria-label="Visit issue"
-                  :title="`Visit issue #${issue.number || ''}`"
-                  @click="openView(issue)"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    class="w-3 h-3"
-                  >
-                    <path
-                      d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"
-                      stroke-width="1.5"
-                    />
-                    <circle
-                      cx="12"
-                      cy="12"
-                      r="3"
-                      stroke-width="1.5"
-                    />
-                  </svg>
-                </button>
-                <button
-                  class="w-6 h-6 grid place-items-center rounded bg-white/10 hover:bg-white/20 text-white border border-white/10 p-0"
-                  aria-label="Edit issue"
-                  :title="`Edit issue #${issue.number || ''}`"
-                  @click="openEdit(issue)"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    class="w-3 h-3"
-                  >
-                    <path
-                      d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z"
-                      stroke-width="1.5"
-                    />
-                    <path
-                      d="M14.06 6.19l1.77-1.77a1.5 1.5 0 0 1 2.12 0l1.63 1.63a1.5 1.5 0 0 1 0 2.12l-1.77 1.77"
-                      stroke-width="1.5"
-                    />
-                  </svg>
-                </button>
-                <button
-                  class="w-6 h-6 grid place-items-center rounded bg-red-500/30 hover:bg-red-500/50 text-red-100 border border-red-400/40 p-0"
-                  aria-label="Delete issue"
-                  :title="`Delete issue #${issue.number || ''}`"
-                  @click="onDelete(issue)"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    class="w-3 h-3"
-                  >
-                    <path
-                      d="M3 6h18"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                    />
-                    <path
-                      d="M8 6l1-2h6l1 2"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                    />
-                    <rect
-                      x="6"
-                      y="6"
-                      width="12"
-                      height="14"
-                      rx="1.5"
-                      stroke-width="1.5"
-                    />
-                    <path
-                      d="M10 10v6M14 10v6"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                    />
-                  </svg>
-                </button>
-              </div>
-              <div class="inline-flex items-center gap-1 mt-2">
-                <span class="text-xs select-none">Closed</span>
-                <button
-                  type="button"
-                  role="switch"
-                  :aria-checked="isClosedRow(issue)"
-                  :aria-label="`Toggle Closed`"
-                  class="relative inline-flex h-5 w-8 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-white/40"
-                  :class="isClosedRow(issue) ? 'bg-emerald-500/70 border-emerald-400/80' : 'bg-white/10 border-white/30'"
-                  @click="toggleIssueClosed(issue)"
-                  @keydown.space.prevent="toggleIssueClosed(issue)"
-                  @keydown.enter.prevent="toggleIssueClosed(issue)"
-                >
-                  <span
-                    class="inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform"
-                    :class="isClosedRow(issue) ? 'translate-x-3' : 'translate-x-0.5'"
-                  />
-                </button>
-                <span
-                  class="text-xs select-none"
-                  :class="isClosedRow(issue) ? 'text-emerald-200' : 'text-white/60'"
-                >{{ isClosedRow(issue) ? 'YES' : 'NO' }}</span>
-              </div>
-            </div>
-            <!-- Inline reveal: photos + comments -->
             <div
-              v-if="isExpanded(issue)"
-              class="w-full mt-1 rounded-lg bg-black/20 border border-white/10 p-3"
+              v-if="revealLoading[issue.id]"
+              class="text-white/60 text-sm py-2"
             >
-              <div
-                v-if="revealLoading[issue.id]"
-                class="text-white/60 text-sm py-2"
-              >
-                Loading…
-              </div>
-              <template v-else>
-                <div
-                  v-if="revealError[issue.id]"
-                  class="text-rose-200 text-sm mb-2"
-                >
-                  {{ revealError[issue.id] }}
-                </div>
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div class="min-w-0">
-                    <div class="text-xs uppercase tracking-wide text-white/50 mb-2">
-                      Photos
-                    </div>
-                    <AzurePhotosPanel
-                      :project-id="rowProjectId(issue)"
-                      entity-type="Issue"
-                      :entity-id="String(issue.id)"
-                      :disabled="isClosedRow(issue)"
-                      :access="sharedPhotoAccess(projectStore.currentProject, authStore.user, 'issues')"
-                      :max-count="16"
-                      :max-bytes="256 * 1024"
-                      :concurrency="3"
-                    />
-                  </div>
-                  <div class="min-w-0">
-                    <div class="text-xs uppercase tracking-wide text-white/50 mb-2">
-                      Comments
-                    </div>
-                    <Comments
-                      :model-value="revealComments[issue.id] || []"
-                      :can-remove-any="canInProject(projectStore.currentProject, authStore.user, 'issues.update')"
-                      :on-add="(text) => revealAddComment(issue, text)"
-                      :on-edit="(c, idx, next) => revealEditComment(issue, c, idx, next)"
-                      :on-delete="(c, idx) => revealDeleteComment(issue, c, idx)"
-                      @update:model-value="(v) => setRevealComments(String(issue.id), v)"
-                    />
-                  </div>
-                </div>
-              </template>
+              Loading…
             </div>
-          </div>
+            <template v-else>
+              <div
+                v-if="revealError[issue.id]"
+                class="text-rose-200 text-sm mb-2"
+              >
+                {{ revealError[issue.id] }}
+              </div>
+              <div class="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:gap-0 lg:divide-x lg:divide-white/10">
+                <div class="min-w-0 lg:pr-6">
+                  <AzurePhotosPanel
+                    compact
+                    :project-id="rowProjectId(issue)"
+                    entity-type="Issue"
+                    :entity-id="String(issue.id)"
+                    :disabled="isClosedRow(issue)"
+                    :access="sharedPhotoAccess(projectStore.currentProject, authStore.user, 'issues')"
+                    :max-count="16"
+                    :max-bytes="256 * 1024"
+                    :concurrency="3"
+                    @saved-count="(n) => { (issue as any).docsPhotosCount = n }"
+                  />
+                </div>
+                <div class="min-w-0 lg:pl-6">
+                  <Comments
+                    compact
+                    :model-value="revealComments[issue.id] || []"
+                    :can-remove-any="canInProject(projectStore.currentProject, authStore.user, 'issues.update')"
+                    :on-add="(text) => revealAddComment(issue, text)"
+                    :on-edit="(c, idx, next) => revealEditComment(issue, c, idx, next)"
+                    :on-delete="(c, idx) => revealDeleteComment(issue, c, idx)"
+                    @update:model-value="(v) => setRevealComments(String(issue.id), v)"
+                  />
+                </div>
+              </div>
+            </template>
+          </IssueCard>
         </div>
       </template>
     </div>
@@ -1759,6 +1513,7 @@ import IssuesListCharts from '../../components/charts/IssuesListCharts.vue'
 import type { IssuesAnalytics } from '../../components/charts/IssuesListCharts.vue'
 import BulkAutoTagModal from '../../components/BulkAutoTagModal.vue'
 import Comments from '../../components/Comments.vue'
+import IssueCard from '../../components/issues/IssueCard.vue'
 import { canInProject } from '../../utils/projectRole'
 import { sharedPhotoAccess } from '../../utils/checklistAccess'
 import { commentsAfterSave, commentsForSave } from '../../utils/issueComments'
@@ -1771,6 +1526,8 @@ import { formatPerson } from '../../reports/definitions/issue/people'
 import { useIssuesStore } from '../../stores/issues'
 import { issuesRepository } from '../../data/issuesRepository'
 import { useLocal } from '../../data/offlineGate'
+import { watchPendingPhotos } from '../../data/offlinePhotos'
+import { useOfflineStore } from '../../stores/offline'
 import { useIssuesNavStore } from '../../stores/issuesNav'
 import { useProjectStore } from '../../stores/project'
 import { useAuthStore } from '../../stores/auth'
@@ -1913,19 +1670,42 @@ function shortResponsible(issue: any): string {
   return formatPerson(issue?.responsible_person || issue?.assignedTo, map) || String(issue?.responsible_person || '')
 }
 
+function cardDetails(issue: any) {
+  return [
+    { label: 'Assigned to', value: shortResponsible(issue) },
+    { label: 'Due', value: formatDueDate(issue?.dueDate) },
+    { label: 'System', value: issue?.system },
+    { label: 'Equipment', value: issue?.equipment },
+    { label: 'Location', value: issue?.location },
+    { label: 'Found by', value: issue?.foundBy },
+    { label: 'Found on', value: formatDate(issue?.dateFound) },
+    { label: 'Closed on', value: formatDate(issue?.closedDate) },
+  ]
+}
+
 async function toggleIssueClosed(issue: Partial<Issue> | null | undefined): Promise<void> {
   const id = idOf(issue)
   if (!id) return
+  // The server closes an issue only with one of these outcomes recorded.
+  if (!isClosedRow(issue) && !['verified_closed', 'accepted_as_is'].includes(String((issue as any)?.verification?.outcome || ''))) {
+    rememberNavOrder()
+    ui.showWarning('To close this issue, record the CxA verification outcome here and save.', { duration: 7000 })
+    router.push({ name: 'issue-edit', params: { id }, query: { focus: 'verification' } })
+    return
+  }
   try {
     toggling[id] = true
     const nextClosed = !isClosedRow(issue)
     const payload: Partial<Issue> = nextClosed
       ? { status: 'Closed', closedDate: isoDate(new Date()), closedBy: String(defaultFoundByLabel() || '') }
       : { status: 'Open', closedDate: '', closedBy: '' }
-    await issuesStore.updateIssue(id, payload)
+    const saved: any = await issuesStore.updateIssue(id, payload)
+    // The list shows its own copy of the page it fetched.
+    const row: any = serverIssues.value.find((i) => idOf(i) === id)
+    if (row) Object.assign(row, payload, typeof saved?.__v === 'number' ? { __v: saved.__v } : {})
     ui.showSuccess(nextClosed ? 'Issue closed' : 'Issue reopened')
   } catch (e) {
-    ui.showError('Failed to update issue')
+    ui.showError((e as any)?.response?.data?.error || 'Failed to update issue')
   } finally {
     toggling[id] = false
   }
@@ -3582,6 +3362,33 @@ function isExpanded(issue: any): boolean {
 function setRevealComments(iid: string, arr: any[]) {
   revealComments.value = { ...revealComments.value, [iid]: Array.isArray(arr) ? arr : [] }
 }
+
+// Counts on the card. The server sends them with the list; the copy of a
+// checked-out project holds the comments themselves. Undefined: not known.
+const pendingPhotos = ref<Record<string, number>>({}) // waiting for check-in, by issue
+let stopPendingPhotos: (() => void) | undefined
+onMounted(() => { stopPendingPhotos = watchPendingPhotos('Issue', (counts) => { pendingPhotos.value = counts }) })
+onBeforeUnmount(() => stopPendingPhotos?.())
+function photoCountOf(issue: any): number | undefined {
+  const waiting = pendingPhotos.value[String(issue?.id || '')] || 0
+  const saved = issue?.docsPhotosCount
+  return typeof saved === 'number' ? saved + waiting : (waiting || (useLocal(rowProjectId(issue)) ? 0 : undefined))
+}
+function commentCountOf(issue: any): number | undefined {
+  const iid = String(issue?.id || '')
+  const loaded = revealError.value[iid] ? undefined : revealComments.value[iid]
+  if (loaded) return loaded.length
+  if (Array.isArray(issue?.comments)) return issue.comments.length
+  if (typeof issue?.commentsCount === 'number') return issue.commentsCount
+  return useLocal(rowProjectId(issue)) ? 0 : undefined
+}
+// A check-in has uploaded photos and brought in others' comments.
+const offlineStore = useOfflineStore()
+watch(() => offlineStore.syncing, (syncing) => {
+  if (syncing || !offlineStore.isOnline) return
+  revealComments.value = expandedIssueId.value ? { [expandedIssueId.value]: revealComments.value[expandedIssueId.value] || [] } : {}
+  fetchIssuesPage(preferredProjectId.value)
+})
 
 async function toggleReveal(issue: any) {
   const iid = String(issue?.id || issue?._id || '')
