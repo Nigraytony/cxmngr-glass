@@ -312,7 +312,7 @@ const textButton = 'h-8 inline-flex items-center gap-1.5 rounded-md border px-2.
         <span
           v-if="c.count !== undefined"
           class="min-w-5 rounded-full border px-1.5 text-center leading-[1.125rem] tabular-nums"
-          :class="c.count ? 'border-sky-400/40 bg-sky-500/20 text-sky-100' : 'border-white/10 text-white/60'"
+          :class="c.count ? 'border-sky-600 bg-sky-700 font-semibold text-white' : 'border-white/10 text-white/60'"
         >{{ c.count }}</span>
       </span>
     </button>
