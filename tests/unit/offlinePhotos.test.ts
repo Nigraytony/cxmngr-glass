@@ -98,10 +98,11 @@ describe('syncPendingPhotos — azure (Issue/Activity)', () => {
       if (url.endsWith('/request-upload')) return Promise.resolve({ data: { uploadUrl: 'https://blob/put', fileId: 'file1' } })
       return Promise.resolve({ data: {} })
     })
-    blobPut.mockRejectedValue(new Error('network'))
+    blobPut.mockRejectedValue(Object.assign(new Error('Network Error'), { request: {} }))
     const res = await syncPendingPhotos()
     expect(res).toEqual({ uploaded: 0, failed: 1 })
     expect(await pendingPhotoCount()).toBe(1)
+    expect((await failedPhotos())[0].error).toBe("The photo storage couldn't be reached.")
   })
 })
 

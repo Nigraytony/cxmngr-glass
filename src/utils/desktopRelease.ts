@@ -1,7 +1,7 @@
 // The desktop installers offered on /download. They are assets of the GitHub
 // release `desktop-v<version>`: publish that release before the website that
 // names it, or the links lead nowhere.
-export const DESKTOP_VERSION = '0.7.0'
+export const DESKTOP_VERSION = '0.7.1'
 
 const asset = (file: string) =>
   `https://github.com/Nigraytony/cxmngr-glass/releases/download/desktop-v${DESKTOP_VERSION}/${file}`

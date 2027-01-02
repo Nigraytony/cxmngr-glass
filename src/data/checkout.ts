@@ -367,7 +367,7 @@ async function replayOp(op: OutboxOp, repos: CheckInRepos): Promise<Outcome> {
   }
 }
 
-const PHOTO_REPOS: Record<string, keyof CheckInRepos> = { issue: 'issues', activity: 'activities', action: 'actions', equipment: 'equipment' }
+const PHOTO_REPOS: Record<string, keyof CheckInRepos> = { issue: 'issues', activity: 'activities', action: 'actions', equipment: 'equipment', space: 'spaces', system: 'systems', template: 'templates' }
 
 export async function checkInProject(opts: { repos?: CheckInRepos } = {}): Promise<CheckInReport> {
   const repos = opts.repos || defaultRepos
