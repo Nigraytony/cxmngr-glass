@@ -99,4 +99,32 @@ describe('Offline spaces, systems, tasks and templates', function () {
     const templates = (await call('get', `/api/templates/project/${projectId}?includeDetails=1`)).body;
     assert.strictEqual(templates[0].checklists.length, 1, JSON.stringify(templates[0]));
   });
+
+  it('does not let uploads that never finished use up the photo limit', async () => {
+    const settings = {
+      DOCS_BLOB_CONTAINER: 'test',
+      AZURE_STORAGE_CONNECTION_STRING: `DefaultEndpointsProtocol=https;AccountName=test;AccountKey=${Buffer.from('test').toString('base64')};EndpointSuffix=core.windows.net`,
+    };
+    const before = Object.keys(settings).map((k) => [k, process.env[k]]);
+    Object.assign(process.env, settings);
+    try {
+      const docs = `/api/projects/${projectId}/docs`;
+      let parentId = null;
+      for (const name of ['Photos', 'Template', new mongoose.Types.ObjectId().toString()]) {
+        // eslint-disable-next-line no-await-in-loop
+        parentId = (await call('post', `${docs}/folders`).send({ parentId, name })).body.folder.id;
+      }
+      const ask = async () => (await call('post', `${docs}/files/request-upload`).send({ folderId: parentId, filename: 'a.jpg', contentType: 'image/jpeg', sizeBytes: 5 })).status;
+      // eslint-disable-next-line no-await-in-loop
+      for (let i = 0; i < 16; i++) assert.strictEqual(await ask(), 201);
+      assert.strictEqual(await ask(), 409, 'uploads under way count');
+      const files = mongoose.connection.collection(mongoose.model('DocFile').collection.name);
+      await files.updateMany({}, { $set: { createdAt: new Date(Date.now() - 11 * 60 * 1000) } });
+      assert.strictEqual(await ask(), 201, 'abandoned uploads do not');
+      await files.updateMany({}, { $set: { status: 'ready' } });
+      assert.strictEqual(await ask(), 409, 'finished ones do');
+    } finally {
+      for (const [k, v] of before) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
 });

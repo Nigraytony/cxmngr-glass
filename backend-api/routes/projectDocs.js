@@ -2,6 +2,9 @@ const express = require('express')
 const crypto = require('crypto')
 const mongoose = require('mongoose')
 
+// How long an upload link works.
+const UPLOAD_LINK_SEC = 600
+
 const router = express.Router({ mergeParams: true })
 
 const { auth } = require('../middleware/auth')
@@ -731,7 +734,12 @@ router.post(
           return res.status(400).json({ error: `Photo is too large (max ${maxPhotoBytes} bytes)`, code: 'PHOTO_TOO_LARGE' })
         }
         if (isPhotosLeaf) {
-          const currentCount = await DocFile.countDocuments({ projectId, folderId, status: { $ne: 'deleted' } })
+          // An upload that never finished counts only while its link works.
+          const currentCount = await DocFile.countDocuments({
+            projectId,
+            folderId,
+            $or: [{ status: 'ready' }, { status: 'pending', createdAt: { $gt: new Date(Date.now() - UPLOAD_LINK_SEC * 1000) } }],
+          })
           if (currentCount >= 16) {
             return res.status(409).json({ error: 'Maximum number of photos reached (16)', code: 'MAX_PHOTOS_REACHED' })
           }
@@ -763,7 +771,7 @@ router.post(
         createdBy: req.user._id,
       })
 
-      const sas = await generateBlobSasUrl({ blobName, permissions: 'cw', expiresInSec: 600 })
+      const sas = await generateBlobSasUrl({ blobName, permissions: 'cw', expiresInSec: UPLOAD_LINK_SEC })
       try {
         console.log(JSON.stringify({
           level: 'info',

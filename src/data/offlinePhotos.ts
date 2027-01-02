@@ -198,6 +198,9 @@ async function uploadAzurePhoto(r: OfflinePhotoRow, folderCache: Map<string, str
   await blobHttp.put(uploadUrl, dataUrlToBlob(r.data), {
     withCredentials: false,
     headers: { 'x-ms-blob-type': 'BlockBlob', 'Content-Type': r.contentType },
+  }).catch((e: any) => {
+    // The server did answer a moment ago, so don't blame the connection to it.
+    throw new Error(`The photo storage ${e?.response ? `refused the photo (${e.response.status})` : "couldn't be reached"}.`)
   })
   await http.post(`/api/projects/${r.projectId}/docs/files/${fileId}/complete`, {})
 }

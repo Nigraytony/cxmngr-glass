@@ -5,13 +5,14 @@
 // history-mode router working unchanged — no web build config change needed.
 //
 // Security (Phase 1): renderer `webSecurity` is ON. The renderer runs on the
-// `app://bundle` origin, which the backend's CORS allowlist can't include and
-// Azure Blob's CORS won't allow. Rather than disable webSecurity, we bridge CORS
-// at the main-process (network) layer for the two hosts the app talks to:
-//   1. strip the `Origin` header on the way out — the backend explicitly allows
-//      requests with no Origin (`if (!origin) callback(null, true)`), i.e. treats
-//      it as a trusted non-browser client (no spoofing), and Azure Blob SAS PUTs
-//      don't need one;
+// `app://bundle` origin, which the backend's CORS allowlist can't include.
+// Rather than disable webSecurity, we bridge CORS at the main-process (network)
+// layer:
+//   1. strip the `Origin` header on the way out to the backend, which explicitly
+//      allows requests with no Origin (`if (!origin) callback(null, true)`), i.e.
+//      treats it as a trusted non-browser client (no spoofing). Azure Blob gets
+//      the Origin: it answers 400 to a preflight without one, which blocks every
+//      upload, and its CORS rules allow any origin;
 //   2. inject the CORS response headers on the way back so the (secure) renderer
 //      accepts the responses.
 const { app, BrowserWindow, protocol, session, shell } = require('electron')
@@ -27,7 +28,8 @@ const RENDERER_ORIGIN = DEV_URL ? new URL(DEV_URL).origin : 'app://bundle'
 const OPEN_DEVTOOLS = Boolean(DEV_URL) || process.env.ELECTRON_DEVTOOLS === '1'
 
 // Hosts the renderer legitimately talks to cross-origin (bridged below).
-const CORS_URL_PATTERNS = ['https://api.cxma.io/*', 'https://*.blob.core.windows.net/*']
+const API_URL_PATTERN = 'https://api.cxma.io/*'
+const CORS_URL_PATTERNS = [API_URL_PATTERN, 'https://*.blob.core.windows.net/*']
 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -82,8 +84,8 @@ function applyCorsHeaders(responseHeaders) {
 function installCorsBridge() {
   const wr = session.defaultSession.webRequest
   // Strip Origin/Referer so the backend treats us as a trusted non-browser
-  // client (it allows requests with no Origin) and Azure Blob doesn't reject us.
-  wr.onBeforeSendHeaders({ urls: CORS_URL_PATTERNS }, (details, callback) => {
+  // client (it allows requests with no Origin). Not for Azure, see above.
+  wr.onBeforeSendHeaders({ urls: [API_URL_PATTERN] }, (details, callback) => {
     const requestHeaders = { ...details.requestHeaders }
     delete requestHeaders.Origin
     delete requestHeaders.origin

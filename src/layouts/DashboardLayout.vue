@@ -107,7 +107,7 @@ const pageUnavailable = computed(() => workingOffline.value && isOnlineOnlyPage(
 const offlineBanner = computed(() => {
   if (!workingOffline.value || pageUnavailable.value) return ''
   if (isOnlineOnlyPage(route.name)) return 'You are offline. This page needs a connection to load or save anything.'
-  if (isReadOnlyOffline(route.name)) return 'You are offline. Templates can be viewed and used to create equipment, but not changed.'
+  if (isReadOnlyOffline(route.name)) return 'You are offline. You can add photos to templates and create equipment from them; other changes need a connection.'
   return ''
 })
 
