@@ -15,7 +15,7 @@
           <button
             type="button"
             aria-label="Refresh"
-            :disabled="!canUse || loading"
+            :disabled="!canUse || loading || needsConnection"
             class="w-10 h-10 flex items-center justify-center rounded-full bg-transparent hover:bg-white/10 text-white border border-white/10 disabled:opacity-40"
             @click="refresh"
           >
@@ -54,7 +54,7 @@
           :accept="accept"
           :multiple="true"
           :concurrency="3"
-          :disabled="!canUse || disabled"
+          :disabled="!canUse || disabled || needsConnection"
           :enable-retry="true"
           @file-done="scheduleRefresh"
           @done="refresh"
@@ -126,7 +126,7 @@
         v-else-if="files.length === 0"
         class="p-3 text-white/70 text-sm"
       >
-        No files uploaded yet.
+        {{ needsConnection ? 'You are offline. Files show when you reconnect.' : 'No files uploaded yet.' }}
       </div>
       <table
         v-else
@@ -320,6 +320,7 @@ import { useDocumentsStore, type DocFile } from '../../stores/documents'
 import DocumentUploader from '../DocumentUploader.vue'
 import Modal from '../Modal.vue'
 import { useUiStore } from '../../stores/ui'
+import { useOfflineStore } from '../../stores/offline'
 import { confirm } from '../../utils/confirm'
 import { useDocumentAccess } from '../../utils/documentAccess'
 
@@ -348,10 +349,12 @@ const canUse = computed(() => Boolean(safeProjectId.value && safeEntityId.value 
 const folderId = ref<string>('')
 const loading = ref(false)
 
-const files = computed(() => {
-  const list = Array.isArray(documents.files) ? documents.files : []
-  return list.filter((f: any) => f && f.status !== 'deleted')
-})
+const serverFiles = ref<DocFile[]>([])
+const files = computed(() => serverFiles.value.filter((f) => f && f.status !== 'deleted'))
+
+// Attachments are only on the server.
+const offline = useOfflineStore()
+const needsConnection = computed(() => offline.isCheckedOut && !offline.isOnline)
 
 watch(files, (v) => emit('update:count', Array.isArray(v) ? v.length : 0), { immediate: true })
 
@@ -378,13 +381,14 @@ function findChildFolderId(parentId: string | null, name: string) {
 async function ensureFolder() {
   if (!canUse.value) return ''
   const pid = safeProjectId.value
+  const entityId = safeEntityId.value
 
   // Ensure we have a fresh folder list.
   await documents.fetchFoldersTree(pid)
   await nextTick()
 
   let parentId: string | null = null
-  const segments = ['Attachments', String(props.entityType || '').trim() || 'Items', safeEntityId.value]
+  const segments = ['Attachments', String(props.entityType || '').trim() || 'Items', entityId]
   for (const seg of segments) {
     let id = findChildFolderId(parentId, seg)
     // Nothing was ever added here, and this person can't add a folder.
@@ -405,24 +409,28 @@ async function ensureFolder() {
     }
     parentId = id || null
   }
-  folderId.value = parentId || ''
-  return folderId.value
+  // The panel may have moved on to another record meanwhile.
+  if (entityId === safeEntityId.value) folderId.value = parentId || ''
+  return parentId || ''
 }
 
+let loads = 0
 async function refresh() {
-  if (!canUse.value) return
+  if (!canUse.value || needsConnection.value) return
+  const load = ++loads
   loading.value = true
   try {
     const pid = safeProjectId.value
     const fid = folderId.value || (await ensureFolder())
-    // Without a folder this empties the list, which may hold another record's files.
-    await documents.fetchFiles(pid, fid)
+    const list = await documents.listFiles(pid, fid)
+    if (load === loads) serverFiles.value = list
   } catch (e: any) {
-    ui.showError(e?.response?.data?.error || e?.message || 'Failed to load files')
+    if (load === loads) ui.showError(e?.response?.data?.error || e?.message || 'Failed to load files')
   } finally {
-    loading.value = false
+    if (load === loads) loading.value = false
   }
 }
+watch(needsConnection, (away) => { if (!away) refresh() })
 
 let refreshTimer: any = null
 function scheduleRefresh() {
@@ -435,6 +443,9 @@ function scheduleRefresh() {
 
 watch([safeProjectId, safeEntityId], () => {
   folderId.value = ''
+  serverFiles.value = []
+  loads++
+  loading.value = false
   if (canUse.value) refresh()
   else emit('update:count', 0)
 }, { immediate: true })

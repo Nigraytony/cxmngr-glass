@@ -232,6 +232,34 @@ function getBackendBaseUrl(req) {
 // Includes __v so clients can send it back for optimistic-lock updates.
 const LIGHT_FIELDS = 'number tag title type priority severity status projectId spaceId assignedTo responsible_person foundBy dateFound description system location assetId activityId systemId createdAt updatedAt dueDate closedBy closedDate labels recommendation resolution origin source oprItemIds equipmentIds lifeSafety lifeSafetyNote reference response verification __v';
 
+// The list leaves comments and photos out; say how many there are. Photos are
+// files in the folder Photos/Issue/<id>, which exists once one was added.
+async function addCounts(projectId, items) {
+  if (!items.length) return items
+  const ids = items.map((i) => i._id)
+  const [comments, folders] = await Promise.all([
+    Issue.aggregate([
+      { $match: { _id: { $in: ids } } },
+      { $project: { n: { $size: { $ifNull: ['$comments', []] } } } },
+    ]),
+    DocFolder.find({ projectId, deletedAt: null, path: { $in: ids.map((id) => `Photos/Issue/${id}`) } }).select('name').lean(),
+  ])
+  const files = folders.length
+    ? await DocFile.aggregate([
+      { $match: { folderId: { $in: folders.map((f) => f._id) }, status: 'ready', contentType: /^image\// } },
+      { $group: { _id: '$folderId', n: { $sum: 1 } } },
+    ])
+    : []
+  const commentsOf = new Map(comments.map((c) => [String(c._id), c.n]))
+  const filesIn = new Map(files.map((f) => [String(f._id), f.n]))
+  const photosOf = new Map(folders.map((f) => [String(f.name), filesIn.get(String(f._id)) || 0]))
+  return items.map((i) => ({
+    ...i,
+    commentsCount: commentsOf.get(String(i._id)) || 0,
+    docsPhotosCount: photosOf.get(String(i._id)) || 0,
+  }))
+}
+
 // runMiddleware extracted to ../middleware/runMiddleware.js
 
 // Create a new issue (assign project-scoped atomic number)
@@ -540,7 +568,7 @@ router.get(
       }
     }
 
-    res.status(200).send({ items, total, totalAll, ...facets })
+    res.status(200).send({ items: await addCounts(projectId, items), total, totalAll, ...facets })
   } catch (error) {
     console.error('[issues] list error', error && (error.stack || error.message || error))
     res.status(500).send({ error: 'Failed to list issues' });
@@ -682,7 +710,7 @@ router.get('/:id', auth, requireObjectIdParam('id'), loadIssueProjectId, require
 
     const [docsPhotosCount, docsAttachmentsCount] = await Promise.all([
       photosFolder
-        ? DocFile.countDocuments({ projectId, folderId: photosFolder._id, status: { $ne: 'deleted' }, contentType: /^image\// })
+        ? DocFile.countDocuments({ projectId, folderId: photosFolder._id, status: 'ready', contentType: /^image\// })
         : 0,
       attachmentsFolder
         ? DocFile.countDocuments({ projectId, folderId: attachmentsFolder._id, status: { $ne: 'deleted' } })

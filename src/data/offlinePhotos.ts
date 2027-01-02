@@ -11,6 +11,7 @@
 // surfaced as a `__local` entry merged into the edit form / panel; repos strip
 // `__local` before persisting an entity, so it lives only in db.photos.
 import axios from 'axios'
+import { liveQuery } from 'dexie'
 import http from '../utils/http'
 import { db } from './db'
 import { newObjectId } from './clientId'
@@ -108,6 +109,19 @@ export async function pendingPhotosFor(entityType: string, entityId: string): Pr
     .filter((r: OfflinePhotoRow) => r.entityType === entityType)
     .sort((a: OfflinePhotoRow, b: OfflinePhotoRow) => a.createdAt - b.createdAt)
     .map(rowToDisplay)
+}
+
+// How many photos wait on this device per record, kept up to date. Returns the
+// function that stops it.
+export function watchPendingPhotos(entityType: string, onChange: (counts: Record<string, number>) => void): () => void {
+  const sub = liveQuery(async () => {
+    const counts: Record<string, number> = {}
+    await db.photos.each((r: OfflinePhotoRow) => {
+      if (r.entityType === entityType) counts[r.entityId] = (counts[r.entityId] || 0) + 1
+    })
+    return counts
+  }).subscribe({ next: onChange, error: () => onChange({}) })
+  return () => sub.unsubscribe()
 }
 
 export async function removePendingPhoto(localId: string): Promise<void> {

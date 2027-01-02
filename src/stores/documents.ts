@@ -103,14 +103,21 @@ export const useDocumentsStore = defineStore('documents', () => {
     return data
   }
 
+  // `files` belongs to the Documents page. Panels on records keep the list they
+  // get here themselves, or they would show each other's files.
+  async function listFiles(projectId: string, folderId: string): Promise<DocFile[]> {
+    if (!projectId || !folderId) return []
+    const { data } = await http.get(`${API_BASE}/${projectId}/docs/files`, {
+      params: { folderId },
+    })
+    return Array.isArray(data?.files) ? data.files : []
+  }
+
   async function fetchFiles(projectId: string, folderId: string) {
     if (!projectId || !folderId) { files.value = []; return }
     loadingFiles.value = true
     try {
-      const { data } = await http.get(`${API_BASE}/${projectId}/docs/files`, {
-        params: { folderId },
-      })
-      files.value = Array.isArray(data?.files) ? data.files : []
+      files.value = await listFiles(projectId, folderId)
     } finally {
       loadingFiles.value = false
     }
@@ -194,6 +201,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     createFolder,
     updateFolder,
     deleteFolder,
+    listFiles,
     fetchFiles,
     searchFiles,
     clearSearch,
